@@ -63,3 +63,4 @@ A new ledger entry lands with its row in the same change.
 | GAL-D40 | `protocol/pm-tick.md` | Loop states | operative |  |
 | GAL-D41 | `protocol/pm-tick.md` | The commit at 1c uses the subject | operative |  |
 | GAL-D42 | `scripts/kit-check.ps1` | Every ruling maps to an operative artifact or is marked advisory | operative |  |
+| GAL-D43 | `prompts/gatekeeper.prompt.md` | its owner has probably crashed, and only a supervisor run can steal the lock | operative |  |

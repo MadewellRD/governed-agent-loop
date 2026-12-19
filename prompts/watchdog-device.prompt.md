@@ -64,17 +64,27 @@ This section has precedence over any statement above that the supervisor is the
 only dispatcher or the only thing that must run on schedule.
 
 If a gatekeeper task (`{{GATEKEEPER_TASK_NAME}}`) exists, the loop's hourly
-component is the GATEKEEPER, and the supervisor runs on a sparse backstop
-schedule and is fired on demand. In that configuration:
+component is the GATEKEEPER, and the supervisor runs on the sparse backstop
+`{{TICK_BACKSTOP_CRON}}` and is fired on demand. The cursor's `last_tick` is
+written by the supervisor only, never by the gatekeeper, so the cursor says
+nothing about the gatekeeper. In that configuration:
 
-- Apply the staleness test to the GATEKEEPER's last run, not the supervisor's.
-  A quiet supervisor is expected and is not evidence of a stall.
-- Alert if the gatekeeper is disabled, suspended, ended, its last run did not
-  succeed, or it has not run within its own staleness window.
-- Still check the supervisor, but judge it against its backstop interval rather
-  than against an hourly expectation.
-- Alert if the gatekeeper has fired and the supervisor has not run since, which
-  is the signature of a fire call being refused.
+- Keep the cursor test for the SUPERVISOR, with its threshold widened to the
+  interval of `{{TICK_BACKSTOP_CRON}}` plus {{WATCHDOG_STALE_HOURS}} hours. A
+  quiet supervisor inside that window is expected and is not evidence of a
+  stall.
+- Judge the GATEKEEPER from the scheduler's own record of
+  `{{GATEKEEPER_TASK_NAME}}`, never from the cursor. Alert if it is disabled,
+  suspended or ended, if its last run did not succeed, or if its last run is
+  more than two hours old.
+- Alert if the gatekeeper's last run is newer than the cursor's `last_tick` by
+  more than the interval of `{{TICK_BACKSTOP_CRON}}` while the cursor's `job_id`
+  is not null, or its first `queued` entry opens with neither
+  `{{QUEUE_EMPTY_PHRASE}}` nor `{{QUEUE_BLOCKED_PHRASE}}`: work was waiting, the
+  gatekeeper ran, and no supervisor followed. That is the signature of a fire
+  call being refused.
+- If you cannot read the scheduler's record of the gatekeeper, say so in one
+  line. That is an alert, not a quiet result.
 
 If no gatekeeper task exists, ignore this section entirely and apply the
 original rules above unchanged.
