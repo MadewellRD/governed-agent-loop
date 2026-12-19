@@ -309,13 +309,15 @@ evidence you used:
 - The supervisor is still on its hourly schedule, not the backstop. The cutover
   is a later, evidence-gated step and is not part of arming.
 - The gatekeeper's decision logic has been dry-run by hand against the live
-  cursor and against two synthetic cursors: one whose `state` is a name the
+  cursor and against three synthetic cases: a cursor whose `state` is a name the
   schema does not list and whose `queued` opens with
-  `{{QUEUE_BLOCKED_PHRASE}}`, which must skip; one with a non-null `job_id`,
-  which must fire. The live cursor
-  proves today's state; the synthetic ones prove the rule survives the next
-  state name the ledger invents (GAL-D34). Record the three verdicts and the two
-  fields the gatekeeper read.
+  `{{QUEUE_BLOCKED_PHRASE}}`, which must skip; a cursor with a non-null
+  `job_id`, which must fire; and a cursor whose `queued` opens with
+  `{{QUEUE_EMPTY_PHRASE}}` beside a `refs/pm/tick-lock` whose reflog time is
+  older than `{{LOCK_STALE_MINUTES}}` minutes, which must fire (GAL-D43). The
+  live cursor proves today's state; the synthetic ones prove the rule survives
+  the next state name the ledger invents (GAL-D34) and a crashed owner's lock.
+  Record the four verdicts and the fields and lock age the gatekeeper read.
 - The operator has been told the first diagnostic: when something is reported
   broken, read the scheduler's task list before probing the tree, because a
   disabled task leaves no trace in the repository (LOOP-21).

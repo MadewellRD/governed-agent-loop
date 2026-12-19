@@ -1155,6 +1155,30 @@ Reasoning:   Each entry the ledger gains without a carry widens the distance
 
 ---
 
+### GAL-D43: The gatekeeper fires on a lock older than the steal window
+Date:        2026-12-19
+Decider:     Operator
+Origin:      Kit deep dive 2026-12-18, finding F-P5. The gatekeeper skipped on
+             any existing tick lock. A supervisor that crashed while holding the
+             lock left the ref in place, every hourly gatekeeper run then read
+             the loop as busy, and only the supervisor's sparse backstop could
+             reach protocol step 1b and steal it.
+Question:    Does an existing lock always mean a run is in progress?
+Options:     (a) Yes: skip on any existing lock.
+             (b) Skip only on a lock younger than the protocol's steal
+                 threshold. Fire on an older lock, or on one whose age cannot be
+                 read, so a supervisor run reaches step 1b.
+Disposition: (b). The gatekeeper reads the lock's reflog time against the host
+             clock. The fire is safe: the run it starts either steals the lock
+             by compare-and-swap at step 1b or finds it fresh and exits.
+Reasoning:   Fail open is the gatekeeper's governing rule (GAL-D31), and a lock
+             older than the steal window is the surprising case that rule names.
+             A wrong fire costs one session. A wrong skip leaves a crashed
+             owner's lock in place until the backstop runs, which after the
+             cutover is hours.
+
+---
+
 ## Adopting this ledger
 
 Copy this file to `docs/DECISIONS.md` in the target repository. Keep the format

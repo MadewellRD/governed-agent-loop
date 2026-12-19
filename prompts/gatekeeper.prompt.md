@@ -43,9 +43,17 @@ DO EXACTLY THIS.
    line. Stop there.
 
 2. Check the lock: `git for-each-ref refs/pm/tick-lock` in {{SP:1:REPO_ROOT}}
-   through the same substrate. If the ref EXISTS, a run is already in
-   progress: do NOT fire, end with one line naming its value. A second run would
-   lose the compare-and-swap and exit anyway.
+   through the same substrate. If the ref does not exist, go to step 3. If it
+   EXISTS, read when it was written,
+   `git reflog show --date=iso-strict -1 refs/pm/tick-lock`, and the host clock
+   with a command (GAL-D43):
+   - written less than {{LOCK_STALE_MINUTES}} minutes ago: a run is in
+     progress. Do NOT fire; end with one line naming its value and age. A second
+     run would lose the compare-and-swap and exit anyway.
+   - written {{LOCK_STALE_MINUTES}} minutes ago or more: its owner has probably
+     crashed, and only a supervisor run can steal the lock, at protocol step 1b.
+     FIRE, and name the lock's value and age.
+   - no reflog entry, or a time you cannot read or compare: FIRE, and say why.
 
 3. Otherwise decide from the cursor, in this order:
    - `job_id` is not null  ->  FIRE. Work is in flight and needs harvesting.
