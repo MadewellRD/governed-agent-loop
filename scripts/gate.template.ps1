@@ -17,6 +17,12 @@
   Some execution substrates refuse the -File launch flag because it bypasses
   command inspection; -Command is the portable form.
 
+  The caller declares who is gating in GAL_ROLE (agent, supervisor or
+  operator). There is no default: an unset or unknown role fails the gate
+  closed, because a supervisor receipt labelled agent is a false record.
+  GAL_PACKET names the packet being gated and is written to the receipt.
+  GAL_IDENTITY and GAL_JOB_ID are recorded when set.
+
   Binding rule (normative, see protocol/gate-receipt.schema.json $comment):
   SHA-256 over the UTF-8 bytes of the lines of `git ls-files -s`, with every
   line whose path begins with the receipts directory removed, sorted ordinally,
@@ -24,9 +30,11 @@
   exclusion.
 
 .NOTES
-  Exit 0 iff all blocking steps passed and every precondition held.
+  Exit 0 iff all blocking steps passed, every precondition held, and HEAD, the
+  staged manifest and the working tree were stable through the run.
   Exit 1 otherwise. The receipt is written in both cases.
-  Exit 2 if the gate could not even start (not a repo, HEAD unreadable).
+  Exit 2 if the gate could not even start (not a repo, HEAD unreadable, an
+  unreadable steps file).
 #>
 
 [CmdletBinding()]
@@ -38,9 +46,20 @@ param(
     # merely record it. The reference fails closed.
     [bool]   $DirtyTreeIsFailure = $true,
 
-    # Toolchain pin check. SWAP 2: adapt to your toolchain or set to $null.
+    # Toolchain pin check. SWAP 2: adapt to your toolchain or set to ''.
     [string] $ToolchainName    = 'rustc',
-    [string] $ToolchainPinFile = 'rust-toolchain.toml'
+    [string] $ToolchainPinFile = 'rust-toolchain.toml',
+
+    # Optional step registry: a .psd1 whose Steps array replaces the in-script
+    # registry in section 4. Each entry has name, blocking, run (the command
+    # line, as a string) and optionally kind: 'native' (the default) or
+    # 'cmdlet'.
+    [string] $StepsFile,
+
+    # Optional probe returning the exclusive database server's database count.
+    # It is recorded in every receipt so growth is visible each run (LOOP-16).
+    # A probe that throws or returns anything but one integer fails the gate.
+    [scriptblock] $RecordDatabaseCount
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,13 +85,27 @@ $receiptsDirNorm = $ReceiptsDir.TrimEnd('/','\').Replace('\','/') + '/'
 
 # ---------------------------------------------------------------------------
 # 1. Working tree state. Untracked, non-ignored files outside the receipts
-#    directory count as dirty. Modified tracked files count as dirty.
+#    directory count as dirty. Modified tracked files count as dirty. Parsed
+#    from NUL-separated porcelain v1, so paths arrive unquoted and a rename or
+#    copy contributes both its new and its original path.
 # ---------------------------------------------------------------------------
-$porcelain = @(& git status --porcelain --untracked-files=all 2>$null)
-$dirtyLines = @($porcelain | Where-Object {
-    $_ -and -not ($_.Substring(3).Replace('\','/').StartsWith($receiptsDirNorm))
-})
-$workingTreeDirty = $dirtyLines.Count -gt 0
+function Get-DirtyPaths {
+    $raw = @(& git status --porcelain=v1 -z --untracked-files=all 2>$null) -join "`n"
+    $records = $raw.Split([char]0)
+    $paths = [System.Collections.Generic.List[string]]::new()
+    for ($i = 0; $i -lt $records.Count; $i++) {
+        $r = $records[$i]
+        if ($r.Length -lt 4) { continue }
+        $paths.Add($r.Substring(3).Replace('\','/'))
+        if ($r.Substring(0, 2) -match '[RC]') {
+            $i++
+            if ($i -lt $records.Count -and $records[$i]) { $paths.Add($records[$i].Replace('\','/')) }
+        }
+    }
+    return ,@($paths | Where-Object { -not $_.StartsWith($receiptsDirNorm) })
+}
+$dirtyPaths = Get-DirtyPaths
+$workingTreeDirty = $dirtyPaths.Count -gt 0
 
 # ---------------------------------------------------------------------------
 # 2. The binding. DO NOT EDIT THIS BLOCK.
@@ -124,6 +157,10 @@ $headTreeHash = Get-Sha256Hex -Text ($headLines -join "`n")
 # false (schema: "Never FALSE").
 $bindsCommit = ($boundTreeHash -eq $headTreeHash)
 
+# The receipt field. Never false: a mismatch is emitted as null, and the
+# staged_matches_head precondition below fails the gate.
+$bindsCommitField = if ($bindsCommit) { $true } else { $null }
+
 # ---------------------------------------------------------------------------
 # 3. Preconditions. Fail closed: a missing precondition is a failed gate,
 #    never a skipped step. SWAP 7: add every exclusive resource the steps need.
@@ -134,12 +171,31 @@ $preconditions['head_readable']        = $true
 $preconditions['staged_matches_head']  = $bindsCommit
 $preconditions['working_tree_clean']   = (-not $workingTreeDirty) -or (-not $DirtyTreeIsFailure)
 
+# Who is gating. Case-sensitive, because the receipt schema's enum is.
+$galRole = $env:GAL_ROLE
+$preconditions['role_declared'] = @('agent', 'supervisor', 'operator') -ccontains $galRole
+
 # SWAP 7 begin ------------------------------------------------------------
 # Example: an integration test database.
 $preconditions['test_database_url_set'] = -not [string]::IsNullOrWhiteSpace($env:TEST_DATABASE_URL)
 # Example: a container daemon, only if a step needs it.
 # $preconditions['docker_daemon_reachable'] = (& docker info 2>$null; $LASTEXITCODE -eq 0)
 # SWAP 7 end --------------------------------------------------------------
+
+$databaseCount = $null
+if ($RecordDatabaseCount) {
+    $recorded = $false
+    try {
+        $probe = @(& $RecordDatabaseCount)
+        if ($probe.Count -eq 1 -and ($probe[0] -is [int] -or $probe[0] -is [long])) {
+            $databaseCount = [long]$probe[0]
+            $recorded = $true
+        }
+    } catch {
+        $recorded = $false
+    }
+    $preconditions['database_count_recorded'] = $recorded
+}
 
 $toolchain = $null
 if ($ToolchainName) {
@@ -151,11 +207,17 @@ if ($ToolchainName) {
         $m = Select-String -Path $ToolchainPinFile -Pattern 'channel\s*=\s*"([^"]+)"' | Select-Object -First 1
         if ($m) { $pin = $m.Matches[0].Groups[1].Value }
     }
-    $toolchain = [ordered]@{
-        name        = $ToolchainName
-        version     = $ver
-        matches_pin = ($null -eq $pin) -or ($ver -eq $pin)
-    }
+    # A pin that is a version must equal the probed version. A pin that names a
+    # channel (stable, beta, nightly, nightly-<date>) cannot be compared with a
+    # version number, so it is recorded as a channel and matches. Either way the
+    # toolchain must actually answer the probe.
+    $pinKind = $null
+    if ($null -ne $pin) { $pinKind = if ($pin -match '^[0-9]+(\.[0-9]+)*$') { 'version' } else { 'channel' } }
+    $toolchain = [ordered]@{ name = $ToolchainName }
+    if ($null -ne $ver) { $toolchain['version'] = $ver }
+    $toolchain['pin']         = $pin
+    $toolchain['pin_kind']    = $pinKind
+    $toolchain['matches_pin'] = ($null -ne $ver) -and (($null -eq $pin) -or ($pinKind -eq 'channel') -or ($ver -eq $pin))
     $preconditions['toolchain_matches_pin'] = [bool]$toolchain.matches_pin
 }
 
@@ -165,6 +227,9 @@ $allPreconditionsHeld = -not ($preconditions.Values -contains $false)
 # 4. Step registry. SWAP 2: this is your validation suite. Keep blocking and
 #    advisory explicit. An advisory step that fails on every receipt has become
 #    noise; fix it or formally accept it with a dated entry.
+#    kind 'native' (the default): the step must run a native command, and its
+#    exit code decides. kind 'cmdlet': no native command; the step passes when
+#    it raises no terminating error.
 # ---------------------------------------------------------------------------
 $steps = @(
     # SWAP 2 begin --------------------------------------------------------
@@ -178,26 +243,52 @@ $steps = @(
     # SWAP 2 end ----------------------------------------------------------
 )
 
+if ($StepsFile) {
+    try {
+        $registry = Import-PowerShellDataFile -LiteralPath $StepsFile
+        $steps = @(foreach ($e in $registry.Steps) {
+            $k = if ($e.ContainsKey('kind')) { [string]$e.kind } else { 'native' }
+            if ($k -cnotin @('native', 'cmdlet')) { throw "step '$($e.name)' has kind '$k'; expected native or cmdlet" }
+            @{ name = [string]$e.name; blocking = [bool]$e.blocking; kind = $k; cmd = [scriptblock]::Create([string]$e.run) }
+        })
+        if ($steps.Count -eq 0) { throw 'the steps file declares no steps' }
+    } catch {
+        $host.UI.WriteErrorLine("gate: cannot read steps file ${StepsFile}: $($_.Exception.Message)")
+        exit 2
+    }
+}
+
 $stepResults = @()
 if ($allPreconditionsHeld) {
     foreach ($s in $steps) {
+        $kind = if ($s.ContainsKey('kind') -and $s.kind) { $s.kind } else { 'native' }
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $exit = $null
+        $passed = $false
+        $note = $null
+        # A code left by an earlier command must never be read as this step's.
+        $global:LASTEXITCODE = $null
         try {
             & $s.cmd *>&1 | Out-Null
-            $exit = $LASTEXITCODE
+            if ($kind -eq 'cmdlet') {
+                $passed = $true
+            } else {
+                $exit = $global:LASTEXITCODE
+                if ($null -eq $exit) { $note = 'no native command ran' } else { $passed = ($exit -eq 0) }
+            }
         } catch {
-            $exit = 1
+            $note = "terminating error: $($_.Exception.Message)"
         }
         $sw.Stop()
-        if ($null -eq $exit) { $exit = 0 }
-        $stepResults += [ordered]@{
+        $result = [ordered]@{
             name        = $s.name
             blocking    = [bool]$s.blocking
-            passed      = ($exit -eq 0)
+            passed      = $passed
             exit_code   = $exit
             duration_ms = [int]$sw.ElapsedMilliseconds
         }
+        if ($null -ne $note) { $result['note'] = $note }
+        $stepResults += $result
     }
 } else {
     # Preconditions failed: record every step as not run, blocking ones as
@@ -215,13 +306,15 @@ if ($allPreconditionsHeld) {
 }
 
 # ---------------------------------------------------------------------------
-# 5. Stability: HEAD must not have moved and the tree must not have changed
-#    during the run, or the receipt binds nothing.
+# 5. Stability: HEAD must not have moved, the staged manifest must not have
+#    changed, and the working tree must still be clean at the end, or the
+#    receipt binds nothing.
 # ---------------------------------------------------------------------------
 $headAtEnd = (& git rev-parse HEAD)
 $stagedRawEnd = @(& git ls-files -s)
 $stagedEndHash = Get-Sha256Hex -Text ((Get-ManifestLines -RawLines $stagedRawEnd -Exclude $receiptsDirNorm) -join "`n")
-$stableDuringRun = ($headAtEnd -eq $headAtStart) -and ($stagedEndHash -eq $boundTreeHash)
+$dirtyAtEnd = (Get-DirtyPaths).Count -gt 0
+$stableDuringRun = ($headAtEnd -eq $headAtStart) -and ($stagedEndHash -eq $boundTreeHash) -and (-not $dirtyAtEnd)
 
 # ---------------------------------------------------------------------------
 # 6. Verdict and receipt.
@@ -229,30 +322,33 @@ $stableDuringRun = ($headAtEnd -eq $headAtStart) -and ($stagedEndHash -eq $bound
 $gatingFailed = @($stepResults | Where-Object { $_.blocking -and -not $_.passed }).Count
 $allPassed = ($gatingFailed -eq 0) -and $allPreconditionsHeld -and $stableDuringRun
 
+$generatedBy = [ordered]@{}
+if ($preconditions['role_declared']) { $generatedBy['role'] = $galRole }
+$generatedBy['identity'] = if ($env:GAL_IDENTITY) { $env:GAL_IDENTITY } else { [Environment]::UserName }
+if ($env:GAL_JOB_ID) { $generatedBy['job_id'] = $env:GAL_JOB_ID }
+
 $receipt = [ordered]@{
     schema               = 'gal-gate-receipt-v2'
     receipt_id           = $receiptId
+    packet               = $(if ($env:GAL_PACKET) { $env:GAL_PACKET } else { $null })
     timestamp_utc        = (NowZ)
     head_commit_at_gen   = $headAtStart
     git_head_at_start    = $headAtStart
     git_head_at_end      = $headAtEnd
     stable_during_run    = $stableDuringRun
     bound_tree_hash      = $boundTreeHash
-    binds_commit         = $bindsCommit
+    binds_commit         = $bindsCommitField
     binding_rule_version = 1
     working_tree_dirty   = $workingTreeDirty
-    toolchain            = $toolchain
     preconditions        = $preconditions
+    database_count       = $databaseCount
     steps                = $stepResults
     gating_steps_failed  = $gatingFailed
     all_passed           = $allPassed
-    generated_by         = [ordered]@{
-        role     = $(if ($env:GAL_ROLE) { $env:GAL_ROLE } else { 'agent' })
-        identity = $(if ($env:GAL_IDENTITY) { $env:GAL_IDENTITY } else { $env:USERNAME })
-        job_id   = $env:GAL_JOB_ID
-    }
+    generated_by         = $generatedBy
     container_build_proof = $null
 }
+if ($null -ne $toolchain) { $receipt['toolchain'] = $toolchain }
 
 New-Item -ItemType Directory -Force -Path $receiptsDirNorm | Out-Null
 $receiptPath = Join-Path $receiptsDirNorm "$receiptId.json"
@@ -263,10 +359,10 @@ $receiptPath = Join-Path $receiptsDirNorm "$receiptId.json"
 # ---------------------------------------------------------------------------
 $verdict = if ($allPassed) { 'PASS' } else { 'FAIL' }
 Write-Host ("RESULT {0}  receipt={1}  head={2}  binds_commit={3}  blocking_failed={4}  stable={5}  preconditions_ok={6}" -f `
-    $verdict, $receiptId, $headAtStart.Substring(0,12), $bindsCommit, $gatingFailed, $stableDuringRun, $allPreconditionsHeld)
+    $verdict, $receiptId, $headAtStart.Substring(0,12), $(if ($bindsCommit) { 'true' } else { 'null' }), $gatingFailed, $stableDuringRun, $allPreconditionsHeld)
 foreach ($r in $stepResults) {
     $tag = if ($r.blocking) { 'BLOCK' } else { 'ADVIS' }
-    Write-Host ("  [{0}] {1,-16} {2}" -f $tag, $r.name, $(if ($r.passed) { 'ok' } else { "FAIL (exit $($r.exit_code))" }))
+    Write-Host ("  [{0}] {1,-16} {2}" -f $tag, $r.name, $(if ($r.passed) { 'ok' } elseif ($r.Contains('note')) { "FAIL ($($r.note))" } else { "FAIL (exit $($r.exit_code))" }))
 }
 
 exit $(if ($allPassed) { 0 } else { 1 })
