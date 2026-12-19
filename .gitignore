@@ -14,3 +14,6 @@ desktop.ini
 
 # Local scratch
 scratch/
+
+# Worktrees for supervisor runs and plan items; never tracked
+.worktrees/
