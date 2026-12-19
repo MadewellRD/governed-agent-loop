@@ -136,6 +136,30 @@ $hit = $false
 foreach ($m in [regex]::Matches($all, '\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b')) { $hit = $true; Fail "credential-shaped string tracked: $($m.Value.Substring(0,8))..." }
 if (-not $hit) { Pass 'no credential-shaped strings' }
 
+# 11. kit-manifest.json is the one path table: every tracked file is classified by
+#     exactly one entry, and no entry matches nothing.
+$hit = $false
+if (-not $text.ContainsKey('kit-manifest.json')) {
+  $hit = $true; Fail 'kit-manifest.json is not tracked'
+} else {
+  $patterns = @()
+  try {
+    $manifest = $text['kit-manifest.json'] | ConvertFrom-Json
+    $patterns = @($manifest.entries | Where-Object { $null -ne $_.kit } | ForEach-Object { $_.kit })
+  } catch { $hit = $true; Fail "kit-manifest.json cannot be read: $($_.Exception.Message)" }
+  if (-not $hit) {
+    foreach ($f in $files) {
+      $n = @($patterns | Where-Object { $f -like $_ }).Count
+      if ($n -eq 0) { $hit = $true; Fail "$f is tracked but kit-manifest.json does not classify it" }
+      elseif ($n -gt 1) { $hit = $true; Fail "$f is classified by $n kit-manifest.json entries" }
+    }
+    foreach ($p in $patterns) {
+      if (-not @($files | Where-Object { $_ -like $p }).Count) { $hit = $true; Fail "kit-manifest.json entry '$p' matches no tracked file" }
+    }
+  }
+}
+if (-not $hit) { Pass "kit manifest classifies all $(@($files).Count) tracked files exactly once" }
+
 Write-Host ''
 if ($findings.Count -eq 0) { Write-Host 'kit-check: PASS'; exit 0 }
 Write-Host "kit-check: $($findings.Count) finding(s)"
