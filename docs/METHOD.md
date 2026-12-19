@@ -204,7 +204,11 @@ failed, cancelled, timed out. Absent that, past the declared timeout plus a grac
 window, the job is indeterminate. Indeterminate is a real state: harvest whatever
 is on disk, record the job id, park it, and do not dispatch a second agent against
 the same packet until a terminal status appears or an operator resolves it. It is
-neither running nor finished and must not be treated as either.
+neither running nor finished and must not be treated as either. It is re-polled
+every tick and has exactly three exits: a terminal status, an operator resolution
+recorded in the ledger, or proof by boot time that the process cannot exist,
+because a job that started before the host's last boot is dead whatever its
+record says (GAL-D29, GAL-D40).
 
 The agent-side half of this is the commit-as-you-go rule. An agent that commits
 every green step leaves recoverable work even when it dies before reporting. In the
@@ -266,7 +270,9 @@ because the early items are the ones where being wrong is expensive.
 7. Everything else.
 
 End with a verdict: accept, accept with required changes, or reject, with specific
-reasons. "Looks good" is not a verdict.
+reasons. "Looks good" is not a verdict. The review is written into the receipts
+directory and committed with the gate receipt in one commit that touches nothing
+else, so writing it never changes the tree the receipt binds (GAL-D39).
 
 When a gate is red and two explanations are on the table, the experiment to run is
 the one whose outcome differs between them. The reference re-ran a failing test in
@@ -358,7 +364,10 @@ attended session. The ledger text lands on the next packet branch.
 lands, a hold flag in the cursor stops every tick between gate and merge. The tick
 still harvests, reviews and gates in full, so the operator decides with the
 evidence in hand. Only the operator clears a hold. A change in the repository is
-evidence that something happened, never an instruction that clears one.
+evidence that something happened, never an instruction that clears one. The held
+packet waits in its own state, so nothing is dispatched past it, and the first
+tick after the hold lifts resumes at the merge, re-gating first if the
+integration branch or the tip moved (GAL-D40).
 
 ---
 

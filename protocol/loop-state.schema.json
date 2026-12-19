@@ -10,7 +10,7 @@
       "const": "gal-cursor-v1"
     },
     "state": {
-      "description": "Where the loop is. 'dispatched' means exactly one job is in flight (GAL-D10). 'indeterminate' means a job passed its timeout plus grace without a terminal status and is parked, not running (GAL-D09). 'hold-pending' means harvest, review and gate ran and the merge is waiting on the operator. 'idle-blocked' means nothing is in flight and nothing is dispatchable until a ruling lands. A project's ledger may add states; only the supervisor keys on a state name, and the gatekeeper never does (GAL-D34).",
+      "description": "Where the loop is. 'dispatched' means exactly one job is in flight (GAL-D10). 'indeterminate' means a job passed its timeout plus grace without a terminal status and is parked, not running (GAL-D09). 'hold-pending' means harvest, review and gate ran and the merge is waiting on the operator. 'idle-blocked' means nothing is in flight and nothing is dispatchable until a ruling lands. A project's ledger may add states; only the supervisor keys on a state name, and the gatekeeper never does (GAL-D34). The entry and exit steps of every state are in the state table in pm-tick.md, and every exit ends at step 9a then 9b (GAL-D40).",
       "enum": ["idle", "idle-blocked", "dispatched", "indeterminate", "hold-pending", "setup-pending"]
     },
     "current_packet": { "type": ["string", "null"], "description": "Packet id in flight, e.g. PKT-012. Null when idle." },
@@ -108,6 +108,21 @@
       }
     },
 
+    "pending_bookkeeping": {
+      "type": "array",
+      "description": "Owed amendments to attended-only instruction files (GAL-D13): parked here and in the pending-decisions file by an unattended tick, and removed only by the attended session that lands the amendment under the gate.",
+      "items": {
+        "type": "object",
+        "required": ["id", "file", "reason", "found"],
+        "properties": {
+          "id": { "type": "string" },
+          "file": { "type": "string", "description": "Repo-relative path of the instruction file the amendment changes." },
+          "reason": { "type": "string" },
+          "found": { "$ref": "#/$defs/timestamp" }
+        }
+      }
+    },
+
     "carriage": {
       "description": "The one outstanding ledger carriage, if any (GAL-D28, GAL-D32): recorded by the session that cut it when it may write the cursor, cleared by the tick that lands it. The tick's probe at step 8a' is the check; this record is only the cheap pointer.",
       "oneOf": [
@@ -178,6 +193,37 @@
       "last_job_id": "3f1c0a77-5b2e-4d0c-9a51-8e7d2c4b6f10",
       "carriage": null,
       "notes": "Publish after every fast-forward through the governed path with the credential by reference (GAL-D18); a refusal is recorded here and retried next tick."
+    },
+    {
+      "schema": "gal-cursor-v1",
+      "state": "indeterminate",
+      "current_packet": "PKT-011",
+      "job_id": "7b2d4e9a-1c3f-4a5b-8d6e-0f9a8b7c6d5e",
+      "branch": "pm/PKT-011-receipts-move",
+      "worktree": ".worktrees/agent-PKT-011",
+      "branch_tip_at_dispatch": "4c1e9b7",
+      "attempt": 1,
+      "dispatched_at": "2026-10-24T02:10:44Z",
+      "timeout_ms": 14400000,
+      "main": "8d3f2a1",
+      "origin_gap": { "behind": 0, "ahead": 0 },
+      "merge_hold": { "active": false },
+      "lock": null,
+      "queued": [
+        "BLOCKED, NOT EMPTY: PKT-012 waits on PKT-011, whose job is indeterminate and re-polled every tick (GAL-D40)"
+      ],
+      "parked": [
+        "PKT-011 job 7b2d4e9a indeterminate since 2026-10-24T06:20:44Z; started after the last boot, so not dead by boot (GAL-D29)"
+      ],
+      "closed_this_tick": [],
+      "dec_pending_inbox": [],
+      "pending_bookkeeping": [
+        { "id": "PB-1", "file": "protocol/pm-tick.md", "reason": "Step 3e should name the job record field that carries the start time on this substrate.", "found": "2026-10-24T06:21:30Z" }
+      ],
+      "last_tick": "2026-10-24T07:05:12Z",
+      "last_tick_result": "Tick 41: lock acquired by CAS. PKT-011 job 7b2d4e9a re-polled: record still non-terminal, started after the last boot, already parked; no second queue entry. No merges. No dispatch (state indeterminate). Origin gap 0 0.",
+      "last_job_id": null,
+      "carriage": null
     }
   ]
 }

@@ -32,6 +32,7 @@ defaults stated here.
 | `{{SP:7:EXCLUSIVE_RESOURCES}}` | what the gate needs alone | one Postgres via `TEST_DATABASE_URL` |
 | `{{SP:8:LEDGER_PATH}}` | decision ledger | `docs/DECISIONS.md` |
 | `{{SP:8:DEC_QUEUE_PATH}}` | pending decisions | `ops/pm/DEC-PENDING.md` |
+| `{{AGENT_RULES_FILE}}` | the agent ground-rules file the harness loads; attended-only (GAL-D13) | `CLAUDE.md` |
 | `{{PRODUCT_INVARIANTS}}` | the product's hard invariants, reviewed first | see the reference governance doc |
 | `{{LOCK_STALE_MINUTES}}` | lock age at which a steal is permitted | `50` |
 | `{{LIVENESS_GRACE_MINUTES}}` | grace past timeout before indeterminate | `10` |
@@ -80,6 +81,25 @@ defaults stated here.
 
 ---
 
+## Loop states (GAL-D40)
+
+The cursor's `state` is always one of the six below, and every transition is
+listed. A state with no exit in this table is a defect of this file. Every path
+out of every state ends at 9a and then 9b, so the cursor is written before the
+lock is released. The one exception is a tick that loses the mutex at 1a: it
+holds nothing and writes nothing.
+
+| State | Entered at | Left at |
+|---|---|---|
+| `idle` | 9a, when nothing is in flight and nothing blocks dispatch; 2, when a `setup-pending` loop finds the agent binary resolving | 8f, to `dispatched`; 2, to `setup-pending`; 9a, to `idle-blocked` when the fresh determination is blocked |
+| `idle-blocked` | 9a, when nothing is in flight and work exists but none is dispatchable, the first `queued` entry opening with `{{QUEUE_BLOCKED_PHRASE}}` | 8f, to `dispatched`, once 8a' or a landed ruling makes a packet dispatchable; 2, to `setup-pending`; 9a, to `idle` |
+| `dispatched` | 8f | 3d or 3g, to step 4 and then through steps 5 and 6 to the state 9a determines; 3f, to `indeterminate`; 1d, to `hold-pending`, when a held tick gates the harvested tip green |
+| `indeterminate` | 3f | re-polled at 3b every tick: a terminal status goes to 3d, dead-by-boot goes to 3g, and a ledger entry that names the job id as resolved by the operator goes to 3d; otherwise it stays, and 8a refuses to dispatch |
+| `hold-pending` | 1d, at the stop point of a held tick whose verdict is accept and whose gate is green | 1e, once the operator lifts the hold, to 6a and then the state 9a determines; while the hold stands it stays, and 8a refuses to dispatch |
+| `setup-pending` | 2, when the agent binary does not resolve and nothing is in flight | 2, when the binary resolves, to `idle` |
+
+---
+
 ## Step 1: Mutex, cursor, clock
 
 1a. Acquire the mutex before reading anything else:
@@ -113,21 +133,47 @@ the holder for as long as the lock is held; a later tick that finds
 `released_at: null` with `acquired_at` older than `{{LOCK_STALE_MINUTES}}` is
 looking at a crashed owner, and 1b applies.
 1d. Read `merge_hold`. If active, note it: you will run everything through step 5
-and stop before step 6.
+and stop before step 6. At that stop point, if the verdict is accept (or accept
+with non-blocking changes) and the gate is green on the exact tip, write
+`state: hold-pending`, keeping `current_packet`, `branch` and `worktree`, and
+record the gated tip and its receipt id in `last_tick_result`. The review and the
+gate receipt stay uncommitted in the agent worktree's `{{SP:3:RECEIPTS_DIR}}`
+until 6a. Then go to step 9 (GAL-D40). If the verdict is reject, 5f has already
+parked the packet and the hold changes nothing.
+
+1e. **Resume a lifted hold (GAL-D40).** If `state` is `hold-pending` and the hold
+is still active, nothing moves for that packet: go to step 9 with the state
+unchanged. If the hold has been lifted, skip steps 3 to 5 and resume at 6a with
+the tip recorded at the stop point, after two checks. If the packet branch tip is
+no longer that tip, run 5a to 5f again on the current tip. If `{{SP:1:MAIN}}` has
+moved since the stop point, the tip no longer fast-forwards: re-cut the packet's
+commits onto current `{{SP:1:MAIN}}` with `git cherry-pick -x`, as 8a' does for
+a carriage, and run 5a to 5f on the re-cut tip. A conflict parks (GAL-D28), and
+the state becomes what 9a determines.
 
 ---
 
 ## Step 2: Setup gate
 
-Confirm `{{SP:5:AGENT_BIN}}` resolves under the execution profile. If it does not,
-write `state: setup-pending` to the cursor with the reason, release the lock, and
-end quietly. Do not attempt to fix the environment.
+Confirm `{{SP:5:AGENT_BIN}}` resolves under the execution profile.
+
+If it does not, and `state` is `dispatched`, `indeterminate` or `hold-pending`,
+keep the state: harvest, review, gate and merge need no agent binary. Record the
+reason in `last_tick_result`, continue at step 3, and skip 8b to 8f this tick.
+Otherwise set `state: setup-pending` with the reason and go to step 9: 9a writes
+the cursor, 9b releases the lock, and the report is one quiet line. Do not
+attempt to fix the environment.
+
+If it resolves and `state` is `setup-pending`, set `state: idle` and continue;
+9a writes the fresh determination (GAL-D40).
 
 ---
 
 ## Step 3: Harvest
 
-3a. If `state` is not `dispatched`, there is nothing to harvest. Go to step 7.
+3a. If `state` is neither `dispatched` nor `indeterminate`, there is nothing to
+harvest. Go to step 7. An `indeterminate` job is re-polled every tick (GAL-D40):
+it runs 3b to 3g exactly as a dispatched job does.
 
 3b. Read the job record with `{{SP:4:EXEC_STATUS}}` for `job_id`.
 
@@ -136,12 +182,16 @@ record's status is one of: exited, failed, cancelled, timed out. Do not check
 whether a pid exists. Do not infer from log growth. Do not read any heartbeat the
 agent or loop publishes about itself.
 
-3d. If the status is terminal, harvest: note exit code, duration, and the branch
-tip. Go to step 4.
+3d. If the status is terminal, or 3g found the job dead by boot, or the job is
+`indeterminate` and `{{SP:8:LEDGER_PATH}}` on `{{SP:1:MAIN}}` holds an entry that
+names its job id as resolved by the operator, harvest: note exit code (null for a
+dead or resolved job), duration, and the branch tip. Go to step 4.
 
-3e. If the status is not terminal and elapsed time is less than
-`{{SP:5:AGENT_TIMEOUT_MS}}` plus `{{LIVENESS_GRACE_MINUTES}}`, the job is in
-flight. Write the cursor, release the lock, end with one quiet line. A result event
+3e. If the status is not terminal, apply 3g first. If the job is not dead by boot
+and elapsed time is less than `{{SP:5:AGENT_TIMEOUT_MS}}` plus
+`{{LIVENESS_GRACE_MINUTES}}`, the job is in flight. Go to step 9: 9a writes the
+cursor with `state: dispatched` unchanged, 9b releases the lock, and the report
+is one quiet line. A result event
 in the job's output log while the record is still non-terminal means **wait**,
 never harvest (GAL-D14): the process may still be resident, and tearing down its
 worktree would race a live agent.
@@ -151,7 +201,16 @@ branch commits, any receipt, any stop-event log. Record the job id. Park the
 orphaning in `{{SP:8:DEC_QUEUE_PATH}}`. **Do not dispatch a second agent against
 the same packet** until a terminal status appears or the operator resolves it.
 Corroborating signals (branch-tip mtime, commit timestamps) may inform the report
-but never decide it.
+but never decide it. Write `state: indeterminate` with `job_id` kept, so the next
+tick re-polls it at 3b. A job that was already `indeterminate` is already parked:
+do not append a second queue entry for it. Go to step 7; 8a will not dispatch.
+
+3g. **Dead by boot (GAL-D29).** Read the host's last boot time with a command, and
+the job's start time from its record. If the job started before the current boot,
+it is dead whatever its record says, because no process survives a reboot. Record
+`dead-by-boot` with both timestamps in `last_tick_result` and the report, treat
+the job as terminal, and harvest at 3d. This involves no pid (GAL-D09). A
+non-terminal job that started after the last boot is not dead; return to 3e.
 
 ---
 
@@ -174,7 +233,10 @@ Order, because the early items are where being wrong is expensive:
 
 Record a verdict: **accept**, **accept with required changes** (naming them and
 whether they block the merge), or **reject**, with specific reasons. Write the
-review to `{{SP:1:LOOP_HOME}}/receipts/<packet>.review.md` on the packet branch.
+review to `{{SP:3:RECEIPTS_DIR}}/<packet>.review.md` in the agent worktree and
+leave it uncommitted: 6a commits it together with the gate receipt (GAL-D39).
+Nothing is committed to the packet branch between here and 6a, so the tip the
+gate binds at step 5 is the tip that merges.
 
 If the agent deviated from the packet, decide whether the packet was wrong. You may
 amend a packet you wrote provided the amendment narrows scope, stays inside
@@ -212,7 +274,10 @@ hand per `{{SP:3:RECEIPTS_DIR}}/README.md` and state the result.
 Record which steps. Advisory failures are reported, not blocking.
 
 5f. Tear down the verify worktree. Preserve any file it holds that is not on the
-branch before removal.
+branch before removal; the gate receipt is copied into the agent worktree's
+`{{SP:3:RECEIPTS_DIR}}` for 6a. If the verdict is reject, make the 6a commit now
+(receipt and review, receipts directory only) so the reason travels with the
+parked branch, and do not enter step 6.
 
 ---
 
@@ -221,9 +286,14 @@ branch before removal.
 Only if the verdict is accept (or accept with non-blocking changes) and the gate
 is green on the exact tip.
 
-6a. Commit the gate receipt onto the packet branch with a path-scoped add of
-`{{SP:3:RECEIPTS_DIR}}/<receipt>.json` only. Because that directory is excluded
-from the binding rule, this commit does not change what the receipt binds.
+6a. In the agent worktree, commit the gate receipt preserved at 5f and the review
+written at step 4 together, as one commit, with a path-scoped add of
+`{{SP:3:RECEIPTS_DIR}}/<receipt>.json` and
+`{{SP:3:RECEIPTS_DIR}}/<packet>.review.md` only. That commit touches the receipts
+directory and nothing else (GAL-D24, GAL-D39): confirm it with
+`git diff --name-only HEAD~1 HEAD` and treat any path outside the receipts
+directory as a gate failure. Because that directory is excluded from the binding
+rule, this commit does not change what the receipt binds.
 
 6b. **Re-read the cursor. This is the last operation before the irreversible
 step.** If `lock.job_id` is not yours, or `merge_hold.active` is true, or
@@ -282,8 +352,10 @@ Never append to a branch whose gate receipt already binds its tree.
 
 ## Step 8: Provision and dispatch
 
-8a. **One packet in flight.** If `state` is `dispatched` after step 3, do not
-dispatch.
+8a. **One packet in flight.** If `state` is `dispatched`, `indeterminate` or
+`hold-pending` after step 3, do not dispatch (GAL-D10, GAL-D40). Each of those
+names a packet that has not left the loop: one in flight, one orphaned and
+parked, one gated and waiting on the operator.
 
 8a'. **The carriage probe comes before any empty or blocked determination
 (GAL-D32).** For every unmerged branch cut by the supervisor or a decision
@@ -351,8 +423,16 @@ leaving, not the one you found. When nothing is dispatchable, the first
 `{{QUEUE_BLOCKED_PHRASE}}` followed by the reason; the gatekeeper reads that
 opening as your determination (GAL-D34) and cannot tell a stale field from a
 live one, so a tick that parks on a failed gate owes this write exactly as a
-tick that merges does. Commit it on
-`{{SP:1:CURSOR_BRANCH}}`. This write happens **before** 9b because
+tick that merges does. Commit it on `{{SP:1:CURSOR_BRANCH}}` with the subject
+`cursor: tick <tick-id> <class>` (GAL-D41). `<tick-id>` is the id written to
+`lock.job_id` at 1c. `<class>` is the first of these that describes the tick:
+`lost-lock` (6b or 8e found the lock no longer yours: commit only your own
+`lock_history` entry and `last_tick_result`, and 9b's delete then fails against
+the new owner's value, which is the guard working), `setup-pending` (step 2),
+`merged` (6c fast-forwarded), `dispatched` (8f), `held` (1d stopped before step 6,
+or 1e found the hold still active), `parked` (something was parked in
+`{{SP:8:DEC_QUEUE_PATH}}`), `quiet` (none of these). The commit at 1c uses the
+subject `cursor: tick <tick-id> acquired`. This write happens **before** 9b because
 `git update-ref -d` deletes the ref's reflog with it, after which the cursor is
 the only evidence in the tree that this tick ever held the lock.
 
