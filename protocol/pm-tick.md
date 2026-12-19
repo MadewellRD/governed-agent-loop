@@ -127,7 +127,12 @@ Record the steal in the cursor and in your report. Never steal silently.
 `lock.job_id` (your tick id) and `lock.ts` (host clock) to the cursor now, and
 append a `lock_history` entry carrying `job_id`, `acquired_at` (host clock),
 `acquired_value` (the commit you wrote into the ref), `released_at: null` and
-`stolen_from` (null unless 1b stole). Commit the cursor on
+`stolen_from` (null unless 1b stole). Write it as a structured round trip
+(GAL-D19): parse the file, confirm that re-serializing the parsed object
+reproduces its bytes exactly, then edit the object, re-serialize and write. A
+round trip that is not byte-identical is a refusal to write, not a warning:
+report it, release the mutex at 9b and end the tick. Every later cursor write in
+the tick, 9a's included, is the same round trip. Commit the cursor on
 `{{SP:1:CURSOR_BRANCH}}` before any other step (GAL-D16). The cursor then names
 the holder for as long as the lock is held; a later tick that finds
 `released_at: null` with `acquired_at` older than `{{LOCK_STALE_MINUTES}}` is
@@ -238,6 +243,11 @@ leave it uncommitted: 6a commits it together with the gate receipt (GAL-D39).
 Nothing is committed to the packet branch between here and 6a, so the tip the
 gate binds at step 5 is the tip that merges.
 
+Every review carries a one-line category-bar verdict (GAL-D26): either the change
+meets the bar of the category the product claims, or the line names the gap, its
+closure path and its deploy gate, as the packet's Category bar section declares
+them. A gap the review finds that the section does not declare is a reject.
+
 If the agent deviated from the packet, decide whether the packet was wrong. You may
 amend a packet you wrote provided the amendment narrows scope, stays inside
 ratified decisions, and is recorded as a dated amendment on the packet. A deviation
@@ -259,12 +269,15 @@ Detached because the branch is already checked out in the agent worktree.
 5b. Check the agent's own receipt against the tip. Its `head_commit_at_gen` and its
 binding hash describe a tree; if that tree is not the tip, say so in the report.
 This happened on three consecutive reference packets. Either way, proceed to 5c; the
-agent's receipt is corroboration at best.
+agent's receipt is corroboration at best. A null or mismatched binding in the
+agent's receipt is flagged in the report, and is not a reject on its own (GAL-D21).
 
 5c. Run `{{SP:2:GATE_CMD}}` in the verify worktree via `{{SP:4:EXEC_START}}`. It
 is long; poll with small log reads rather than waiting synchronously. The gate must
 confirm its preconditions are set (`{{SP:7:EXCLUSIVE_RESOURCES}}` reachable) and
-fail closed if not.
+fail closed if not. A step that cannot run fails the gate (GAL-D20); a skip counts
+only where a ratified decision made that step conditional and the receipt names
+both the condition and the skip.
 
 5d. Read the receipt. Confirm `all_passed`, `head_commit_at_gen` equals the tip,
 and `binds_commit` is true. If `binds_commit` is null, recompute the binding by
@@ -334,7 +347,7 @@ copy in `{{SP:1:CURSOR_WORKTREE}}` as current.
 
 Writes to those files ride the **next** packet branch, committed as supervisor
 bookkeeping before the agent is dispatched, so they merge under that branch's gate
-(GAL-D03). Carry now, onto the branch you are about to cut in step 8:
+(GAL-D02, GAL-D03). Carry now, onto the branch you are about to cut in step 8:
 
 - Every entry staged in the cursor's `dec_pending_inbox`, appended to
   `{{SP:8:DEC_QUEUE_PATH}}`. Corrections are appended beside the entry they
@@ -379,6 +392,24 @@ determination fresh.
 `.worktrees/agent-<id>` on it. Commit the bookkeeping from step 7 plus the packet
 file as the first commit on the branch, authored as `{{PM_IDENTITY}}`.
 
+The packet file is checked before the branch is cut, and the branch is cut only
+if the packet passes all four checks. A packet that fails one is not cut; the
+reason parks in `{{SP:8:DEC_QUEUE_PATH}}` and the tick continues.
+
+- **Probe at writing time (GAL-D22, GAL-D37).** Every path, construct and set the
+  packet names comes from a read-only probe of current `{{SP:1:MAIN}}`, run now
+  and cited in the packet, never from agent prose, memory or an earlier intake.
+  An intake the packet relies on is re-tested first, and a contradiction is
+  recorded as a defect of the intake.
+- **Back-reference sweep (GAL-D25).** Grep the workspace for each literal the
+  acceptance criteria will change. Every site that asserts over a set the change
+  extends joins the exact paths in scope, for that assertion only.
+- **Named tests (GAL-D23).** Every REQUIRED criterion names the test file that
+  proves it and cites the probe showing that file's harness is reachable.
+- **Category bar and capabilities removed (GAL-D26, GAL-D36).** Both sections
+  are filled. A section that is empty or still holds template text refuses the
+  cut.
+
 8c. **Tool coverage check (GAL-D11).** For every REQUIRED acceptance criterion in
 the packet, confirm it is achievable with `{{SP:5:AGENT_TOOL_GRANT}}`. If not,
 either extend the grant for this dispatch or demote the criterion. Do not rely on
@@ -412,7 +443,8 @@ ownership or `merge_hold` changed.
 
 ## Step 9: Release, record, report
 
-9a. Write the cursor with host-clock `last_tick`, `last_tick_result`,
+9a. Write the cursor, as the round trip of 1c (GAL-D19), with host-clock
+`last_tick`, `last_tick_result`,
 `lock: null`, and fill `released_at` (host clock) on the `lock_history` entry
 written at 1c, keeping the last ten entries. **If no job is in flight at this
 point, say so in every field (GAL-D34):** `job_id: null` and

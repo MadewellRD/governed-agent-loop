@@ -22,6 +22,7 @@
     { "kit": "prompts/*.prompt.md", "target": null, "branch": null, "kind": "prompt", "note": "Not copied into the repo; each becomes a scheduled-task prompt." },
     { "kit": "skill/governed-agent-loop-setup/SKILL.md", "target": null, "branch": null, "kind": "skill", "note": "Installed as the setup skill; not copied into the target." },
     { "kit": "README.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator; not copied." },
+    { "kit": "TRACEABILITY.md", "target": null, "branch": null, "kind": "doc", "note": "Maps every ledger id to the artifact that makes it operative; kit-check rule 12 keeps it total. Not copied." },
     { "kit": "SWAP-POINTS.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator during setup; not copied." },
     { "kit": "docs/METHOD.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator; not copied." },
     { "kit": "docs/FAILURE-LOG.md", "target": null, "branch": null, "kind": "doc", "note": "The reference record the ledger cites; not copied." },

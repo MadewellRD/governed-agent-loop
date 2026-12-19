@@ -50,9 +50,39 @@ whether the acceptance criteria pass. Do not implement a workaround; HALT.
 
 ---
 
+## Category bar
+
+{{GAL-D26. The product is held to the standard of the category it claims.
+Either one line saying this change meets that bar and why, or all three lines
+below. The supervisor refuses to cut a packet whose section is empty or still
+holds this text.}}
+
+- **Gap:** {{what a shipped product in the claimed category has that this change
+  does not}}
+- **Closure path:** {{the packet or decision that closes the gap}}
+- **Deploy gate:** {{the gate that blocks the unsafe shape until the gap closes}}
+
+---
+
+## Capabilities removed
+
+{{GAL-D36. Every capability the system loses with this change, each with what
+now performs it, or with its gap, closure path and deploy gate as above. "None"
+when the change removes nothing.}}
+
+- {{capability}}: {{its replacement, or its gap, closure path and deploy gate}}
+
+---
+
 ## Acceptance criteria
 
 Each criterion is REQUIRED unless marked ADVISORY. Each names how it is proven.
+
+A REQUIRED criterion names the test file that proves it and cites the probe that
+shows the harness that file needs is reachable from it (GAL-D23). For a surface
+with no language-native harness, it names the deterministic self-check script the
+gate runs and the committed fixture it asserts over. Never prose, never a manual
+step.
 
 **Tool coverage:** every REQUIRED criterion below is achievable with the dispatch
 grant `{{SP:5:AGENT_TOOL_GRANT}}`. If a criterion needs a program not in that
@@ -61,8 +91,10 @@ criterion ADVISORY before dispatching. An agent that finds itself unable to
 satisfy a REQUIRED criterion for lack of a tool must HALT, not improvise, and
 must say which tool.
 
-- **A1 (REQUIRED).** {{criterion}} Proven by: {{test, command, or inspection}}.
-- **A2 (REQUIRED).** {{criterion}} Proven by: {{...}}.
+- **A1 (REQUIRED).** {{criterion}} Proven by: `{{named test file}}`, reachable
+  per {{probe citation}}.
+- **A2 (REQUIRED).** {{criterion}} Proven by: `{{named test file}}`, reachable
+  per {{probe citation}}.
 - **A3 (REQUIRED, negative control).** {{A test that FAILS when the change is
   absent or reverted, proving the test is load-bearing.}} Proven by: running it
   against the pre-change tree and observing the failure, then against the
