@@ -1104,6 +1104,57 @@ Reasoning:   The cursor branch's history is the only record of every tick. (c)
 
 ---
 
+### GAL-D38: The kit manifest is the only path table
+Date:        2026-12-19
+Decider:     Operator
+Origin:      Kit deep dive 2026-12-18, findings F-R2, F-R4 and F-S5. Where each
+             kit file lands in a target was stated separately by the setup
+             skill, the README, the status prompt and the setup script, and they
+             disagreed: the status prompt materialized files the skill never
+             copied, and the setup script copied the protocol without the packet
+             template and dispatch prompt the protocol reads.
+Question:    Where is it recorded which kit file goes where in a target?
+Options:     (a) Each document states the paths it needs, checked by hand.
+             (b) One machine-read manifest, `kit-manifest.json`, classifies every
+                 tracked kit file exactly once, as copied to a target path or
+                 not copied with its reason. Every other document restates it,
+                 and kit-check and the contract tests fail when a tracked file
+                 is unclassified or a restatement disagrees.
+Disposition: (b). Target paths use the swap-point tokens and nothing else. A
+             document that needs a target path restates the manifest's target
+             as written.
+Reasoning:   Four hand-kept tables drift by construction, and an adopter finds
+             the drift at setup, the most expensive place to find it. One table
+             with a structural check turns a silent disagreement into a red
+             kit-check on the change that introduces it.
+
+---
+
+### GAL-D42: Every ruling maps to an operative artifact or is marked advisory
+Date:        2026-12-19
+Decider:     Operator
+Origin:      Kit deep dive 2026-12-18, finding F-P4. GAL-D19, GAL-D23, GAL-D25,
+             GAL-D26 and GAL-D36 were in the ledger and absent from the protocol
+             and the packet template, so nothing a run follows honoured them.
+             GAL-D26 says it appears in three places; none existed.
+Question:    How does the kit know a ruling reached the text a run follows?
+Options:     (a) Reviewers check by reading the ledger against the protocol.
+             (b) `TRACEABILITY.md` holds one row per ledger id naming the
+                 artifact and anchor that make it operative, or marking it
+                 advisory with a reason, or superseded by a named id. kit-check
+                 fails when a ledger id has no row, an operative anchor is not in
+                 its artifact, the artifact does not cite the id, or an advisory
+                 row gives no reason.
+Disposition: (b). A new ledger entry lands with its row in the same change.
+             Advisory is a stated position, never a default.
+Reasoning:   Each entry the ledger gains without a carry widens the distance
+             between what was ruled and what runs, and a reader of the ledger
+             cannot see it. The check is structural: it proves the anchor
+             exists, not that the anchor's text is right, so review stays the
+             other half, as for every kit-check rule.
+
+---
+
 ## Adopting this ledger
 
 Copy this file to `docs/DECISIONS.md` in the target repository. Keep the format

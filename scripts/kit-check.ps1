@@ -136,8 +136,8 @@ $hit = $false
 foreach ($m in [regex]::Matches($all, '\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b')) { $hit = $true; Fail "credential-shaped string tracked: $($m.Value.Substring(0,8))..." }
 if (-not $hit) { Pass 'no credential-shaped strings' }
 
-# 11. kit-manifest.json is the one path table: every tracked file is classified by
-#     exactly one entry, and no entry matches nothing.
+# 11. kit-manifest.json is the one path table (GAL-D38): every tracked file is
+#     classified by exactly one entry, and no entry matches nothing.
 $hit = $false
 if (-not $text.ContainsKey('kit-manifest.json')) {
   $hit = $true; Fail 'kit-manifest.json is not tracked'
@@ -159,6 +159,44 @@ if (-not $text.ContainsKey('kit-manifest.json')) {
   }
 }
 if (-not $hit) { Pass "kit manifest classifies all $(@($files).Count) tracked files exactly once" }
+
+# 12. Every ruling maps to an operative artifact or is marked advisory (GAL-D42).
+#     TRACEABILITY.md holds exactly one row per ledger heading. An operative row
+#     names a tracked artifact that cites the id and holds the anchor text,
+#     whitespace aside. An advisory row gives a reason. A superseded row names a
+#     ledger id.
+$hit = $false
+if (-not $text.ContainsKey('TRACEABILITY.md')) {
+  $hit = $true; Fail 'TRACEABILITY.md is not tracked'
+} else {
+  $squash = { param([string] $s) ($s -replace '\s+', ' ').Trim() }
+  $rowsById = @{}
+  foreach ($line in ($text['TRACEABILITY.md'] -split "`n")) {
+    if ($line -notmatch '^\| *(GAL-D[0-9]+(-C[0-9]+)?) *\|') { continue }
+    $cells = @($line.Trim().Trim('|').Split('|') | ForEach-Object { $_.Trim() })
+    $id = $cells[0]
+    if ($cells.Count -ne 5) { $hit = $true; Fail "TRACEABILITY.md row $id has $($cells.Count) cells; expected 5"; continue }
+    if ($rowsById.ContainsKey($id)) { $hit = $true; Fail "TRACEABILITY.md has two rows for $id"; continue }
+    $rowsById[$id] = $cells
+  }
+  foreach ($id in $ids) { if (-not $rowsById.ContainsKey($id)) { $hit = $true; Fail "ledger $id has no row in TRACEABILITY.md" } }
+  foreach ($id in ($rowsById.Keys | Sort-Object)) {
+    $c = $rowsById[$id]
+    if ($ids -cnotcontains $id) { $hit = $true; Fail "TRACEABILITY.md row $id names no ledger entry"; continue }
+    $artifact = $c[1].Trim('`'); $anchor = $c[2]; $status = $c[3]; $reason = $c[4]
+    if ($status -ceq 'operative') {
+      if (-not $text.ContainsKey($artifact)) { $hit = $true; Fail "TRACEABILITY.md row $id names $artifact, which is not tracked"; continue }
+      $body = $text[$artifact]
+      if ($body -cnotmatch ([regex]::Escape($id) + '(?![0-9]|-C[0-9])')) { $hit = $true; Fail "TRACEABILITY.md row $id`: $artifact does not cite $id" }
+      if (-not $anchor -or (& $squash $body).IndexOf((& $squash $anchor), [System.StringComparison]::Ordinal) -lt 0) { $hit = $true; Fail "TRACEABILITY.md row $id`: anchor '$anchor' is not in $artifact" }
+    } elseif ($status -ceq 'advisory') {
+      if (-not $reason) { $hit = $true; Fail "TRACEABILITY.md row $id is advisory with no reason" }
+    } elseif ($status -cmatch '^superseded-by:(GAL-D[0-9]+(-C[0-9]+)?)$') {
+      if ($ids -cnotcontains $Matches[1]) { $hit = $true; Fail "TRACEABILITY.md row $id is superseded by $($Matches[1]), which the ledger lacks" }
+    } else { $hit = $true; Fail "TRACEABILITY.md row $id has status '$status'; expected operative, advisory or superseded-by:<id>" }
+  }
+}
+if (-not $hit) { Pass "traceability: all $($ids.Count) ledger ids mapped" }
 
 Write-Host ''
 if ($findings.Count -eq 0) { Write-Host 'kit-check: PASS'; exit 0 }
