@@ -81,16 +81,24 @@ if (-not $hit) { Pass 'failure log numbering contiguous' }
 $all = ($files | ForEach-Object { $text[$_] }) -join "`n"
 $defined = @{}
 foreach ($id in $ids) { $defined[$id] = $true }
-foreach ($line in $log) { if ($line -match '^(##+ |- \*\*)((LOOP|DEFECT|INV|GATE|RED)-[0-9]+)') { $defined[$Matches[2]] = $true } }
+foreach ($line in $log) { if ($line -match '^(##+ |- \*\*)((LOOP|DEFECT|INV|GATE|RED|AUDIT)-[0-9]+)') { $defined[$Matches[2]] = $true } }
 $hit = $false
-foreach ($m in [regex]::Matches($all, '\b(GAL-D[0-9]+(?:-C[0-9]+)?|LOOP-[0-9]+|DEFECT-[0-9]+)\b')) {
-  $id = $m.Groups[1].Value
-  # An id the reference implementation owns (its D-numbers and its own LOOP and DEFECT series) is
-  # admitted when the text within 160 characters before it says 'reference'; an unqualified id must exist here.
-  $before = $all.Substring([Math]::Max(0, $m.Index - 160), [Math]::Min(160, $m.Index))
-  if (-not $defined.ContainsKey($id) -and $before -notmatch 'reference') { $hit = $true; Fail "reference to $id but no such entry (GAL-D in DECISIONS.md; LOOP and DEFECT in FAILURE-LOG.md)" }
+# An id another repository owns (the reference implementation's ledger numbers and
+# its own series) is written with the ref: prefix and is exempt. Every other id in
+# these families, including a bare ledger number, must be defined in this kit.
+$idPattern = '(?<![A-Za-z0-9_./-])(ref:)?(GAL-D[0-9]+(?:-C[0-9]+)?|(?:LOOP|DEFECT|INV|GATE|RED|AUDIT)-[0-9]+|D[0-9]+)\b'
+foreach ($f in $files) {
+  foreach ($m in [regex]::Matches($text[$f], $idPattern)) {
+    if ($m.Groups[1].Success) { continue }
+    $id = $m.Groups[2].Value
+    if ($defined.ContainsKey($id)) { continue }
+    $hit = $true
+    $line = ([regex]::Matches($text[$f].Substring(0, $m.Index), "`n")).Count + 1
+    if ($id -match '^D[0-9]+$') { Fail "$f`:$line`: bare ledger id $id; write ref:$id for another repository's id, or cite the GAL-D entry" }
+    else { Fail "$f`:$line`: reference to $id but no such entry (GAL-D in DECISIONS.md; the other families in FAILURE-LOG.md; ref: for another repository's ids)" }
+  }
 }
-if (-not $hit) { Pass 'every GAL-D, LOOP and DEFECT reference resolves' }
+if (-not $hit) { Pass 'every GAL-D, LOOP, DEFECT, INV, GATE, RED and AUDIT id resolves; ref: ids are exempt' }
 
 # 6. METHOD section references resolve, and the README rule count matches its headline.
 $methodMax = 0

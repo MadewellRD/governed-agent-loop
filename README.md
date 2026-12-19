@@ -212,8 +212,8 @@ The kit asks adopters to gate their work, so it gates its own. A change to
 the kit lands by branch and pull request, never by a direct push to `main`.
 `scripts/kit-check.ps1` runs on every pull request and must pass: it checks
 the structure the kit promises, including the seven ledger fields in order,
-contiguous failure-log numbering, that every GAL-D, LOOP and DEFECT reference
-resolves, that every placeholder a prompt uses is one the setup skill
+contiguous failure-log numbering, that every GAL-D, LOOP, DEFECT, INV, GATE,
+RED and AUDIT id resolves (another repository's ids are written `ref:D97`), that every placeholder a prompt uses is one the setup skill
 collects, that no `---` sits directly under text, that no em dash and no
 credential-shaped string is tracked, and that every JSON file parses. A
 reviewer then reads the diff against the reference implementation's own

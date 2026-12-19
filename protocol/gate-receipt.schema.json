@@ -89,7 +89,7 @@
           "name": { "type": "string" },
           "blocking": {
             "type": "boolean",
-            "description": "Blocking steps gate the merge. Advisory steps are recorded and reported. An advisory step that fails on every receipt for many runs has become noise and should be fixed or formally accepted with a dated entry; see FAILURE-LOG on AUDIT-1."
+            "description": "Blocking steps gate the merge. Advisory steps are recorded and reported. An advisory step that fails on every receipt for many runs has become noise and should be fixed or formally accepted with a dated entry in the ledger."
           },
           "passed": { "type": "boolean" },
           "exit_code": { "type": ["integer", "null"] },
@@ -150,7 +150,7 @@
         { "name": "test-db", "blocking": true, "passed": true, "exit_code": 0, "duration_ms": 188000 },
         { "name": "doc", "blocking": true, "passed": true, "exit_code": 0, "duration_ms": 77000 },
         { "name": "gitleaks", "blocking": true, "passed": true, "exit_code": 0, "duration_ms": 2100 },
-        { "name": "audit", "blocking": false, "passed": false, "exit_code": 1, "duration_ms": 3400, "note": "3 advisories, see AUDIT-2" }
+        { "name": "audit", "blocking": false, "passed": false, "exit_code": 1, "duration_ms": 3400, "note": "3 advisories, see ref:AUDIT-2" }
       ],
       "gating_steps_failed": 0,
       "all_passed": true,

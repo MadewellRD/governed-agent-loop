@@ -306,7 +306,7 @@ if ($armBranchExists) {
             $dst = Join-Path -Path $armAbs -ChildPath $c.Target
             $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)
             if ($c.Kind -eq 'ledger') {
-                $ledger = [System.IO.File]::ReadAllText($c.Source).TrimEnd() + "`n`n---`n`n## $ProjectName decisions`n`nThe project's own entries begin at D01 below, in the format above. Cite a GAL entry by id where a project decision applies one.`n"
+                $ledger = [System.IO.File]::ReadAllText($c.Source).TrimEnd() + "`n`n---`n`n## $ProjectName decisions`n`nThe project's own entries are numbered from one below, as D followed by two digits, in the format above. Cite a GAL entry by id where a project decision applies one.`n"
                 [System.IO.File]::WriteAllText($dst, $ledger, [System.Text.UTF8Encoding]::new($false))
             } else {
                 Copy-Item -LiteralPath $c.Source -Destination $dst
