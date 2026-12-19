@@ -31,11 +31,14 @@ A new ledger entry lands with its row in the same change.
 | GAL-D09 | `protocol/pm-tick.md` | This involves no pid | operative |  |
 | GAL-D10 | `protocol/pm-tick.md` | One packet in flight | operative |  |
 | GAL-D11 | `protocol/pm-tick.md` | Tool coverage check | operative |  |
+| GAL-D11-C1 | none | none | advisory | A correction to the decider recorded on GAL-D11. It rules nothing new; the GAL-D11 row carries the operative text. |
 | GAL-D12 | `prompts/agent-dispatch.md` | The prompt tells the agent not to attempt them | operative |  |
 | GAL-D13 | `protocol/pm-tick.md` | Instruction files are attended-only | operative |  |
 | GAL-D14 | `protocol/pm-tick.md` | never harvest | operative |  |
 | GAL-D15 | `protocol/pm-tick.md` | append-only intake | operative |  |
+| GAL-D15-C1 | none | none | advisory | A correction to the decider recorded on GAL-D15. It rules nothing new; the GAL-D15 row carries the operative text. |
 | GAL-D16 | `protocol/pm-tick.md` | before any other step | operative |  |
+| GAL-D16-C1 | none | none | advisory | A correction to the decider recorded on GAL-D16. It rules nothing new; the GAL-D16 row carries the operative text. |
 | GAL-D17 | `prompts/status.prompt.md` | Your only job is to rebuild the build-status page from the repository tree | operative |  |
 | GAL-D18 | `protocol/pm-tick.md` | is the loop's job | operative |  |
 | GAL-D19 | `protocol/pm-tick.md` | Write it as a structured round trip | operative |  |

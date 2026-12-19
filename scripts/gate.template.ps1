@@ -171,6 +171,41 @@ $preconditions['head_readable']        = $true
 $preconditions['staged_matches_head']  = $bindsCommit
 $preconditions['working_tree_clean']   = (-not $workingTreeDirty) -or (-not $DirtyTreeIsFailure)
 
+# git C-quotes a path with any byte outside ASCII (core.quotePath), so its
+# ls-files line starts with a double quote and the binding's prefix exclusion
+# cannot see that it lies in the receipts directory. The binding rule is
+# immutable, so such a path fails the gate closed instead (FAILURE-LOG
+# DEFECT-8, fix plan amendment A2).
+function ConvertFrom-GitQuotedPath {
+    param([string] $Quoted)
+    $inner = $Quoted.Substring(1, $Quoted.Length - 2)
+    $bytes = [System.Collections.Generic.List[byte]]::new()
+    $escapes = @{ 'a' = 7; 'b' = 8; 't' = 9; 'n' = 10; 'v' = 11; 'f' = 12; 'r' = 13; '"' = 34; '\' = 92 }
+    $i = 0
+    while ($i -lt $inner.Length) {
+        $ch = $inner[$i]
+        if ($ch -eq '\' -and $i + 1 -lt $inner.Length) {
+            $next = [string]$inner[$i + 1]
+            if ($next -match '^[0-7]$' -and $i + 3 -lt $inner.Length) {
+                $bytes.Add([Convert]::ToByte($inner.Substring($i + 1, 3), 8)); $i += 4; continue
+            }
+            if ($escapes.ContainsKey($next)) { $bytes.Add([byte]$escapes[$next]); $i += 2; continue }
+        }
+        foreach ($b in [System.Text.Encoding]::UTF8.GetBytes([string]$ch)) { $bytes.Add($b) }
+        $i++
+    }
+    return [System.Text.Encoding]::UTF8.GetString($bytes.ToArray())
+}
+$quotedReceiptPaths = @(foreach ($l in (@($stagedRaw) + @($headRaw))) {
+    if (-not $l) { continue }
+    $tab = $l.IndexOf("`t")
+    if ($tab -lt 0) { continue }
+    $p = $l.Substring($tab + 1)
+    if ($p.Length -lt 2 -or -not ($p.StartsWith('"') -and $p.EndsWith('"'))) { continue }
+    if ((ConvertFrom-GitQuotedPath $p).Replace('\','/').StartsWith($receiptsDirNorm)) { $p }
+})
+$preconditions['receipts_paths_unquoted'] = $quotedReceiptPaths.Count -eq 0
+
 # Who is gating. Case-sensitive, because the receipt schema's enum is.
 $galRole = $env:GAL_ROLE
 $preconditions['role_declared'] = @('agent', 'supervisor', 'operator') -ccontains $galRole

@@ -7,8 +7,10 @@ they can be adopted as-is or amended with a dated entry.
 
 The entries below are numbered `GAL-D01` onward. A project adopting this method
 keeps its own ledger with its own numbering and references these by id. The
-reference implementation's own ids (D17 through D98) are noted so the evidence in
-`FAILURE-LOG.md` can be traced.
+reference implementation's own ids (ref:D17 through ref:D98) are noted so the
+evidence in `FAILURE-LOG.md` can be traced. An id another repository owns is
+always written with the `ref:` prefix; an unprefixed id is this kit's, and
+kit-check fails one that does not resolve.
 
 ---
 
@@ -48,7 +50,7 @@ Rules for the file itself:
 
 ### GAL-D01: The supervisor is the only dispatcher
 Date:        2026-10-15
-Decider:     Operator (reference: D17)
+Decider:     Operator (ref:D17)
 Origin:      The request that started the loop: "I want to be out of the loop as
              much as possible and only do decisions at a specified interval. But
              nothing waits on me hard."
@@ -69,7 +71,7 @@ Reasoning:   (a) makes every agent a dispatcher and destroys the audit property
 
 ### GAL-D02: No ungated fast-forward of main, including for bookkeeping
 Date:        2026-10-15
-Decider:     Operator (reference: D19, from LOOP-1)
+Decider:     Operator (ref:D19, from LOOP-1)
 Origin:      Whether the loop's own bookkeeping commits could reach main without
              a gate run, since they touch no production code.
 Question:    May a commit that touches only loop bookkeeping reach main without
@@ -86,7 +88,7 @@ Reasoning:   The binding rule hashes the tracked file list, and the loop's files
 
 ### GAL-D03: Ratified decisions reach main on a gated branch
 Date:        2026-10-15
-Decider:     Operator (reference: D21)
+Decider:     Operator (ref:D21)
 Origin:      Two decisions were committed to the side branch and never reached
              main, because nothing carried them.
 Question:    How does ledger text get from a ruling to main?
@@ -103,7 +105,7 @@ Reasoning:   (a) is GAL-D02's exception by another name. (c) costs a full gate r
 
 ### GAL-D04: A gate receipt names its commit
 Date:        2026-10-16
-Decider:     Operator (reference: D22)
+Decider:     Operator (ref:D22)
 Origin:      Three consecutive agent receipts bound a tree other than the delivered
              tip (FAILURE-LOG, "Receipt binding"). Every one was caught by manual
              recomputation.
@@ -123,7 +125,7 @@ Reasoning:   A receipt that cannot name its commit is a timestamp. Manual
 
 ### GAL-D05: The loop bus is split, and main is never checked out
 Date:        2026-10-15
-Decider:     Operator (reference: D23, from LOOP-4)
+Decider:     Operator (ref:D23, from LOOP-4)
 Origin:      Two copies of the decision record diverged across two branches, and a
              tick carried the wrong one.
 Question:    Where does each loop file live, and which copy is true?
@@ -142,7 +144,7 @@ Reasoning:   (a) forks the record. (b) makes every cursor write cost a gate. (c)
 
 ### GAL-D06: The supervisor may repair a packet it wrote, narrowly
 Date:        2026-10-15, amended 2026-10-16
-Decider:     Operator (reference: D24 and its amendment)
+Decider:     Operator (ref:D24 and its amendment)
 Origin:      A packet contradicted itself and the agent refused to pick a side.
              Later, a packet specified a design that would have inverted a crate
              dependency and left a cross-tenant write reachable; the agent
@@ -162,7 +164,7 @@ Reasoning:   (a) stalls the loop on clerical errors. The limits keep (b) from
 
 ### GAL-D07: Rulings originate in the ledger, never in a prompt
 Date:        2026-10-20
-Decider:     Operator (reference: D25, from LOOP-9)
+Decider:     Operator (ref:D25, from LOOP-9)
 Origin:      A rule written into the supervisor's stored prompt and labelled
              "ratified" before the operator had ruled was correctly treated as
              top-level instruction by the next tick, recorded in the ledger citing
@@ -201,7 +203,7 @@ Reasoning:   An audit trail that gets rewritten is not one. The shape of this
 
 ### GAL-D08: Two watchdog layers, read-only, alert-only
 Date:        2026-10-20
-Decider:     Operator (reference: D26, from LOOP-7)
+Decider:     Operator (ref:D26, from LOOP-7)
 Origin:      Two outages, seventeen hours and three days twenty hours, in which the
              supervisor's scheduled task was auto-disabled and nothing noticed.
 Question:    What observes the supervisor, given that it cannot observe itself?
@@ -279,6 +281,28 @@ Disposition: (b). Before dispatching, every required criterion is checked agains
 Reasoning:   A fallback clause that converts a packet defect into an environment
              limit hides the defect from the review. Recorded as PM-fixable because
              it changes the packet template and the dispatch step, not a decision.
+
+### GAL-D11-C1: Correction to the decider of GAL-D11
+Date:        2026-12-19
+Decider:     Operator (fix plan item P10, approved 2026-12-19)
+Origin:      Kit deep dive 2026-12-18, finding F-G1. GAL-D11 names the
+             supervisor as its decider on 2026-10-20, seven days before GAL-D27
+             created the standing delegation that the format rule now allows.
+Question:    Who decided GAL-D11, and how is the field corrected?
+Options:     (a) Edit the decider field in place.
+             (b) Append this correction beside it and leave the entry as written.
+Disposition: (b). GAL-D11 stands as written. Its own text records the change as
+             PM-fixable inside existing rules, and its decider field cites
+             ref:DEFECT-4; the authority it applied was those rules, which the
+             operator had ratified. The reference project's record of who signed
+             off is not available to the kit's maintainers, so this correction
+             does not name a person who ruled it; it records that no delegation
+             existed on that date and that the field should have named the
+             operator's existing rules rather than the supervisor.
+Reasoning:   The format rule that a decider is a person predates GAL-D27, and
+             GAL-D27 amends it going forward only. An entry from before the
+             delegation that names the supervisor is the defect that rule
+             describes; GAL-D07-C1 is the shape for correcting it.
 
 ### GAL-D12: Agents commit every green step; the harness denies destructive git
 Date:        2026-10-15
@@ -394,6 +418,27 @@ Reasoning:   (b) removes the class of write that was being refused instead of
 
 ---
 
+### GAL-D15-C1: Correction to the decider of GAL-D15
+Date:        2026-12-19
+Decider:     Operator (fix plan item P10, approved 2026-12-19)
+Origin:      Kit deep dive 2026-12-18, finding F-G1. GAL-D15 names the
+             supervisor as its decider on 2026-10-21, six days before GAL-D27
+             created the standing delegation that the format rule now allows.
+Question:    Who decided GAL-D15, and how is the field corrected?
+Options:     (a) Edit the decider field in place.
+             (b) Append this correction beside it and leave the entry as written.
+Disposition: (b). GAL-D15 stands as written. Its decider field itself records
+             that the operator was present and delegated explicitly in the
+             attended session of 2026-10-21 (LOOP-14), so the authority was the
+             operator's, given in that session for that ruling. The reference
+             project's record of the operator's own words is not available to
+             the kit's maintainers, so this correction names the operator as
+             decider on the strength of that field alone, and no more.
+Reasoning:   A delegation given in the room for one ruling is the operator
+             deciding through the supervisor; it is not the standing delegation
+             GAL-D27 created later. Naming the supervisor alone hid that, which is
+             the defect the format rule describes.
+
 ### GAL-D16: The lock owner is written to the cursor at acquisition
 Date:        2026-10-21
 Decider:     Supervisor under the operator's explicit delegation, operator present
@@ -414,6 +459,27 @@ Reasoning:   One extra cursor write per run, and the cursor is then honest about
              (c) trades it for a liveness race.
 
 ---
+
+### GAL-D16-C1: Correction to the decider of GAL-D16
+Date:        2026-12-19
+Decider:     Operator (fix plan item P10, approved 2026-12-19)
+Origin:      Kit deep dive 2026-12-18, finding F-G1. GAL-D16 names the
+             supervisor as its decider on 2026-10-21, six days before GAL-D27
+             created the standing delegation that the format rule now allows.
+Question:    Who decided GAL-D16, and how is the field corrected?
+Options:     (a) Edit the decider field in place.
+             (b) Append this correction beside it and leave the entry as written.
+Disposition: (b). GAL-D16 stands as written. Its decider field itself records
+             that the operator was present and delegated explicitly in the
+             attended session of 2026-10-21 (LOOP-15), so the authority was the
+             operator's, given in that session for that ruling. The reference
+             project's record of the operator's own words is not available to
+             the kit's maintainers, so this correction names the operator as
+             decider on the strength of that field alone, and no more.
+Reasoning:   A delegation given in the room for one ruling is the operator
+             deciding through the supervisor; it is not the standing delegation
+             GAL-D27 created later. Naming the supervisor alone hid that, which is
+             the defect the format rule describes.
 
 ### GAL-D17: The plan is countable and the status page is generated from the tree
 Date:        2026-10-21
@@ -444,7 +510,7 @@ Reasoning:   Every number an investor reads should trace to a commit. (a)
 
 ### GAL-D18: The loop publishes; the operator never pushes
 Date:        2026-10-27
-Decider:     Operator (reference project, attended ruling 2026-10-21, as D40)
+Decider:     Operator (reference project, attended ruling 2026-10-21, as ref:D40)
 Origin:      Publishing main was the human's job, so the published branch lagged
              the gated one by however long the human was away, and nobody could
              tell a merge that had not been pushed from one that had.
@@ -466,7 +532,7 @@ Reasoning:   A merge the loop performed is a merge the loop should finish. If th
 
 ### GAL-D19: Machine state is written as a structured round trip
 Date:        2026-10-27
-Decider:     Operator (reference project, as D42)
+Decider:     Operator (reference project, as ref:D42)
 Origin:      The cursor is JSON that both a human and a supervisor edit. A prose
              edit to a machine-read file corrupts it silently and the next reader
              fails somewhere unrelated.
@@ -487,7 +553,7 @@ Reasoning:   The byte-identical check is the whole point. It proves the writer's
 
 ### GAL-D20: A gate step that cannot run fails the gate
 Date:        2026-10-27
-Decider:     Operator (reference project, as D44)
+Decider:     Operator (reference project, as ref:D44)
 Origin:      A gate step whose tool was missing reported success by doing nothing.
 Question:    What does the gate do when a step cannot execute at all?
 Options:     (a) Skip it and note the skip.
@@ -504,7 +570,7 @@ Reasoning:   A gate is a claim that the suite ran. A step that silently did not 
 
 ### GAL-D21: The work commit precedes the gate of record, and the agent asserts the binding
 Date:        2026-10-27
-Decider:     Operator (reference project, as D49)
+Decider:     Operator (reference project, as ref:D49)
 Origin:      An agent ran the gate on a dirty tree, so the receipt bound nothing
              and the packet looked green.
 Question:    How does a reviewer know the agent's gate ran on the work it shipped?
@@ -524,7 +590,7 @@ Reasoning:   The independent gate the supervisor runs stays authoritative, so th
 
 ### GAL-D22: Scope facts come from a probe at ruling time
 Date:        2026-10-27
-Decider:     Operator (reference project, as D50)
+Decider:     Operator (reference project, as ref:D50)
 Origin:      A ruling fixed a file list from an agent's halt-receipt prose. The
              file named did not hold the construct. The packet halted, and the
              cycle was lost.
@@ -544,7 +610,7 @@ Reasoning:   Agent prose is a claim about the tree made by something that had a
 
 ### GAL-D23: Every required criterion names a test the gate can reach
 Date:        2026-10-27
-Decider:     Operator (reference project, as D51, amended by D69 and D77)
+Decider:     Operator (reference project, as ref:D51, amended by ref:D69 and ref:D77)
 Origin:      Packets carried criteria that no test proved, and later a packet whose
              surface had no test harness at all could not be cut under the original
              rule.
@@ -569,7 +635,7 @@ Reasoning:   The rule exists so a criterion is falsifiable by the thing that mer
 
 ### GAL-D24: A receipt commit touches only the receipt directory
 Date:        2026-10-27
-Decider:     Operator (reference project, as D52)
+Decider:     Operator (reference project, as ref:D52)
 Origin:      A supervisor committed a receipt alongside an unrelated file, which
              changed the tree the receipt was binding.
 Question:    What may ride in the commit that carries a gate receipt?
@@ -585,7 +651,7 @@ Reasoning:   The binding rule excludes the receipt directory from the hash so th
 
 ### GAL-D25: The scope probe sweeps back-references
 Date:        2026-10-27
-Decider:     Operator (reference project, as D56)
+Decider:     Operator (reference project, as ref:D56)
 Origin:      A packet added a member to a set that an earlier packet had asserted
              was complete. The earlier assertion failed, in a file the new packet
              had never heard of.
@@ -606,7 +672,7 @@ Reasoning:   An exhaustive assertion is a promise about the whole set, so adding
 
 ### GAL-D26: The product is held to the standards of the category it claims
 Date:        2026-10-27
-Decider:     Operator (reference project, as D61)
+Decider:     Operator (reference project, as ref:D61)
 Origin:      Decisions were being made against what the current single-tenant
              deployment needed, while the product was described as a competitor to
              an enterprise platform.
@@ -631,7 +697,7 @@ Reasoning:   The bar is what stops a series of locally reasonable choices from
 
 ### GAL-D27: A standing delegation may move rulings to the supervisor, within four limits
 Date:        2026-10-27
-Decider:     Operator (reference project, as D64)
+Decider:     Operator (reference project, as ref:D64)
 Origin:      The loop idled for want of authority. Work that was ready to cut
              waited on a human to rule a question the record could already settle.
 Question:    May the supervisor rule, and if so with what limits?
@@ -659,7 +725,7 @@ Reasoning:   Limit (2) is the load-bearing one and it is a security property, no
 
 ### GAL-D28: One unmerged ledger carriage at a time
 Date:        2026-10-27
-Decider:     Supervisor under the standing delegation (reference project, as D67)
+Decider:     Supervisor under the standing delegation (reference project, as ref:D67)
 Origin:      Two branches both appended to the end of the ledger. The second
              conflicted with the first the moment either landed, and a run had to
              stop and park rather than resolve it.
@@ -679,7 +745,7 @@ Reasoning:   Two append-only writers at the end of one file conflict
 
 ### GAL-D29: Boot time is the liveness oracle
 Date:        2026-10-27
-Decider:     Supervisor under the standing delegation (reference project, as D79)
+Decider:     Supervisor under the standing delegation (reference project, as ref:D79)
 Origin:      A job record reported itself running for seven days, across a reboot,
              with empty logs and a worktree that no longer existed.
 Question:    When may a run conclude that a non-terminal job is dead?
@@ -699,7 +765,7 @@ Reasoning:   No process survives a reboot, so this is proof rather than inferenc
 
 ### GAL-D30: The status plane shows no figure it did not compute that run
 Date:        2026-10-27
-Decider:     Supervisor under the standing delegation (reference project, as D66)
+Decider:     Supervisor under the standing delegation (reference project, as ref:D66)
 Origin:      The status page republished a block of hand-maintained values under a
              fresh timestamp for days. One of them described a property as healthy
              while a confirmed breach of it sat in the decision queue.
@@ -755,7 +821,7 @@ Reasoning:   The gatekeeper FAILS OPEN, and that is the whole safety argument: i
 
 ### GAL-D32: An outstanding ledger carriage is work in the queue
 Date:        2026-10-28
-Decider:     Operator (reference project, as D90 and D97, both ruled under the
+Decider:     Operator (reference project, as ref:D90 and ref:D97, both ruled under the
              standing delegation)
 Origin:      Three rulings in one day sat on short-lived carriage branches that
              never reached main. Runs read the ledger on main (GAL-D05), so each
@@ -840,10 +906,10 @@ Reasoning:   (a) is what the kit carried and it was disproved three times. The
 ### GAL-D34: The gatekeeper judges dispatchability from the cursor's determination, and a run that ends with nothing in flight says so in every field
 Date:        2026-10-28
 Decider:     Operator (reference project, gatekeeper corrected in the attended
-             session of 2026-10-28; the obligations DEFECT-31 left open there are
+             session of 2026-10-28; the obligations ref:DEFECT-31 left open there are
              ruled here for the kit)
 Origin:      The reference gatekeeper skipped only on the literal state name
-             idle. D97 then introduced idle-blocked, so a loop that was provably
+             idle. ref:D97 then introduced idle-blocked, so a loop that was provably
              unable to dispatch fired the expensive supervisor every hour, the
              inverse of the gatekeeper's purpose. Separately, a supervisor run
              that parked on a failed gate left the cursor's top-level job_id
@@ -921,7 +987,7 @@ Reasoning:   The skip path is the one that can stop the loop, so it has to be
 
 ### GAL-D36: A gate that removes a capability names its replacement
 Date:        2026-10-28
-Decider:     Operator (reference project, as D98, attended)
+Decider:     Operator (reference project, as ref:D98, attended)
 Origin:      The reference correctly gated its migration embed out of the
              production binary, and nothing replaced the production migration
              path. Three decisions that were each right met at a point nobody
@@ -1184,7 +1250,7 @@ Reasoning:   Fail open is the gatekeeper's governing rule (GAL-D31), and a lock
 Copy this file to `docs/DECISIONS.md` in the target repository. Keep the format
 section verbatim. Keep the foundational entries as they are, so the target's own
 ledger can cite `GAL-D04` rather than restating it. Begin the target's own numbering
-at `D01` below a heading for the project, and reference GAL ids where a project
+at one, as `D` followed by two digits, below a heading for the project, and reference GAL ids where a project
 decision applies one.
 
 A project may amend a foundational decision with its own dated entry that cites the

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/MadewellRD/governed-agent-loop/protocol/plan.schema.json",
   "title": "{{PROJECT_NAME}} plan of record",
-  "description": "The countable form of the plan. Seeded from {{SP:9:REGISTRY_FILE}} and {{BUILD_STATE_FILE}}; maintained under the gate. Ticks move a unit's status at dispatch and merge; units are added, re-scoped or cut only in an attended session (D33). Conflicts between sources are recorded, never silently resolved.",
+  "description": "The countable form of the plan. Seeded from {{SP:9:REGISTRY_FILE}} and {{BUILD_STATE_FILE}}; maintained under the gate. Ticks move a unit's status at dispatch and merge; units are added, re-scoped or cut only in an attended session (ref:D33). Conflicts between sources are recorded, never silently resolved.",
   "type": "object",
   "required": ["schema", "generated_at", "generated_from", "plan_of_record", "assumptions", "lanes", "units", "invariants"],
   "properties": {

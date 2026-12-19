@@ -51,7 +51,7 @@ write-surface-only commits could fast-forward main without a gate run.
 **Root cause.** No decision existed about what the loop's own bookkeeping was
 allowed to do to main.
 
-**Produced.** D19: no ungated fast-forward of main, ever, including for
+**Produced.** ref:D19 (GAL-D02): no ungated fast-forward of main, ever, including for
 bookkeeping. Every PM commit that reaches main needs its own receipt or rides a
 packet branch that has one.
 
@@ -98,14 +98,14 @@ committed side-branch copy and those edits were only in the working tree.
 
 **Root cause.** Two copies of the record, no rule about which one was true.
 
-**Produced.** D23, the split bus: the cursor is the only file that lives on the
+**Produced.** ref:D23 (GAL-D05), the split bus: the cursor is the only file that lives on the
 side branch; every other loop file is main-authoritative, read with `git show
 main:<path>`, written only on a packet branch that merges under the gate. The
 ratified-but-uncommitted text was committed as a durability checkpoint first, then
 carried properly.
 
 **Also produced.** The rule that main must never be checked out permanently,
-discovered while ratifying D23: the merge path is `git fetch . <branch>:main`, and
+discovered while ratifying ref:D23: the merge path is `git fetch . <branch>:main`, and
 git refuses that while main is checked out in any worktree.
 
 ---
@@ -184,7 +184,7 @@ harvests finished work, and when it stops, nothing notices.
 **Root cause.** Every watchdog the loop had was inside the tick. A watchdog that is
 itself the tick cannot detect its own absence.
 
-**Produced.** Rule 1's corollary, ratified as D26 with three parts. (a) A
+**Produced.** Rule 1's corollary, ratified as ref:D26 (GAL-D08) with three parts. (a) A
 device-bound watchdog reading the cursor's `last_tick` every four hours, alerting
 past three hours stale. (b) A cloud-only watchdog with no device dependency,
 reading the scheduler's own run records every six hours, alerting on a disabled
@@ -244,13 +244,13 @@ editable by the PM, lives outside the repo, outside the gate, and outside any au
 trail. It is the highest-authority unaudited surface in the loop, and the hole
 belongs to whoever can edit it, not to the incident that exposed it.
 
-**Produced.** Rule 7, ratified as D25: a tick may not cite the stored prompt as the
+**Produced.** Rule 7, ratified as ref:D25 (GAL-D07): a tick may not cite the stored prompt as the
 sole authority for a ratification. A ruling must land in the decision ledger under
 the gate before a tick treats it as ratified. The stored prompt may restate a
 ratified decision; it may never originate one. Scope clarification: an attended
 ruling recorded in the cursor, host-clock stamped and committed, remains a valid
 origin whose ledger text lands on the next packet branch, because without that the
-rule deadlocks against D21.
+rule deadlocks against ref:D21 (GAL-D03).
 
 **The stored prompt's own inverted hierarchy.** Separately, the original stored
 prompt said its inline rules applied "even if the protocol file diverges," which
@@ -556,7 +556,7 @@ that still works when the machine is unreachable.
 
 ### LOOP-22. The gatekeeper keyed on a state name, then on a stale field, 2026-10-27 and 2026-10-28
 
-**Observed.** The gatekeeper's skip rule matched the literal string `idle`. D97
+**Observed.** The gatekeeper's skip rule matched the literal string `idle`. ref:D97 (GAL-D32)
 introduced `idle-blocked` the same day, so a loop that was provably unable to
 dispatch fired the expensive supervisor every hour, the inverse of the
 gatekeeper's purpose. After the prompt was corrected to read the cursor's
@@ -690,6 +690,27 @@ unsafe shape, and a probe at ruling time confirms the replacement exists. The
 reference built the replacement as a separate fail-closed binary and ruled, in
 the same entry, that building it grants no authority to run it.
 
+### DEFECT-8. A quoted path in the receipts directory escaped the binding exclusion, 2026-12-19
+
+**Observed.** Found in the kit, not the reference, by the gate's contract tests.
+`git ls-files -s` C-quotes any path holding a byte outside ASCII while
+`core.quotePath` is on, which is git's default. A receipt named
+`docs/gate-receipts/café.json` therefore appears as a line whose path starts
+with a double quote, the binding rule's prefix test does not see it as inside
+the receipts directory, and committing such a file changes the hash that every
+receipt beside it claims to bind.
+
+**Root cause.** The binding rule is stated over the text `ls-files -s` prints,
+and that text encodes some paths. The rule is immutable, so widening its
+exclusion to decode quoted paths is not open to a project.
+
+**Produced.** The gate fails closed instead: precondition
+`receipts_paths_unquoted` is false when any staged or HEAD path that decodes
+into the receipts directory is C-quoted, so no receipt is green while such a
+file exists. The binding rule is untouched. Decided by the operator on
+2026-12-19 as fix plan amendment A2; `Kit.Gate.Tests.ps1` holds the negative
+control.
+
 ## Receipt binding: three consecutive packets
 
 The single most repeated finding, and the one that justifies rule 3 on its own.
@@ -706,7 +727,7 @@ agent's report said the receipt showed green, which was true of a tree it did no
 deliver. In every case the supervisor's independent gate on the exact delivered tip
 caught it.
 
-**Produced.** D22 (a gate receipt names its commit), ratified 2026-10-16 and
+**Produced.** ref:D22 (GAL-D04) (a gate receipt names its commit), ratified 2026-10-16 and
 landed 2026-10-20 as PKT-008: `head_commit_at_gen` becomes a required receipt
 field, and a new `binds_commit` field self-attests the commit when the staged
 manifest equals HEAD's tree manifest with the receipts directory excluded. The
@@ -728,7 +749,7 @@ the agent did not report or did not know to look for.
 
 - **DEFECT-1** (2026-10-15). Repositories decoding Postgres ENUM columns into
   `String` fields failed against the schema. Pre-existing, found by an agent
-  attempt. Ratified as D20, fixed as a bounded packet.
+  attempt. Ratified as ref:D20 (no GAL entry), fixed as a bounded packet.
 - **DEFECT-2** (2026-10-15). A workspace-scoping method did not rebind two
   repositories. Found by PM review, disposed as a blocking rider on the next
   packet, fixed first on its own commit.
@@ -741,7 +762,7 @@ the agent did not report or did not know to look for.
   packet, but made reachable by it. Found by PM review.
 - **GATE-1** (2026-10-15). A migration-only change did not re-expand a compile-time
   embed, so a prior receipt was green against a stale migration set. Ratified as
-  D18, fixed as PKT-004 with a `build.rs` rerun-if-changed and a structural test
+  ref:D18 (no GAL entry), fixed as PKT-004 with a `build.rs` rerun-if-changed and a structural test
   with a negative control.
 - **RED-1** (2026-10-15). The first independent gate on a fresh database found
   main red: two test seed helpers inserting into tenanted tables without a tenant
@@ -750,8 +771,8 @@ the agent did not report or did not know to look for.
   the packet and relocated it to a different crate. Two independent PM reviews
   concluded the widening was required by the governing decision rather than
   convenient, and the relocation was the only placement that did not invert a crate
-  dependency. Ratified: the packet was wrong, not the agent. Produced D24's
-  amendment that an unimplementable packet is a defect in the packet.
+  dependency. Ratified: the packet was wrong, not the agent. Produced the
+  amendment to ref:D24 (GAL-D06) that an unimplementable packet is a defect in the packet.
 
 ---
 
@@ -802,14 +823,14 @@ Not rules, but every one of these cost a tick.
 
 | Rule | Earned by |
 |---|---|
-| 1. One dispatcher | D17, both outages for the corollary, and LOOP-21 for why no trigger is device-bound |
-| 2. Green must name its commit | D22, GATE-1, the three binding failures |
+| 1. One dispatcher | ref:D17 (GAL-D01), both outages for the corollary, and LOOP-21 for why no trigger is device-bound |
+| 2. Green must name its commit | ref:D22, GATE-1, the three binding failures |
 | 3. Review the delivered tip | the three binding failures, DEFECT-2, DEFECT-3, INV-2 |
 | 4. One in flight | LOOP-8 |
 | 5. Terminal status only | LOOP-5 |
 | 6. A lock must be a lock | LOOP-6 and its timestamp rider, LOOP-15 |
 | 7. Rulings originate in the ledger | LOOP-9, the LOOP-8 provenance incident, LOOP-4, and LOOP-20 for a ruling that is not on main |
 | 8. Criteria covered by grant | DEFECT-4 |
-| 9. Nothing waits on a human | D17, the DEC queue, every parked item |
+| 9. Nothing waits on a human | ref:D17, the DEC queue, every parked item |
 | 10. Model matches blast radius | LOOP-3, the digest cadence incident, LOOP-19, LOOP-22 and LOOP-23 for the gatekeeper in front of the expensive role |
 | 11. Instruction files are attended-only | LOOP-13, LOOP-14, and LOOP-9 for why the prompt is not the alternative |

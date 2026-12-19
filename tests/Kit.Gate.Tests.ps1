@@ -121,6 +121,35 @@ Describe 'Gate binding' {
   }
 }
 
+Describe 'Gate quoted receipts paths (fix plan A2)' {
+
+  BeforeAll {
+    # Force git's default quoting whatever the host config says, and keep the
+    # safe.directory entry the test host may rely on.
+    $quoting = @{ GIT_CONFIG_COUNT = '2'; GIT_CONFIG_KEY_0 = 'safe.directory'; GIT_CONFIG_VALUE_0 = '*'; GIT_CONFIG_KEY_1 = 'core.quotePath'; GIT_CONFIG_VALUE_1 = 'true' }
+  }
+
+  It 'passes a quoted path outside the receipts directory' {
+    $repo = New-ScratchRepo 'quoted-outside'
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } $quoting
+    $r.Exit | Should -Be 0
+    $r.Receipt.preconditions.receipts_paths_unquoted | Should -BeTrue
+  }
+
+  It 'fails closed on a quoted path inside the receipts directory (negative control)' {
+    $repo = New-ScratchRepo 'quoted-inside'
+    $p = Join-Path $repo "docs/gate-receipts/caf$([char]0x00E9).json"
+    [System.IO.File]::WriteAllText($p, "{}`n")
+    Invoke-Git $repo add -A
+    Invoke-Git $repo commit -q -m 'quoted receipt'
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } $quoting
+    $r.Exit | Should -Be 1
+    $r.Receipt.preconditions.receipts_paths_unquoted | Should -BeFalse
+    $r.Receipt.all_passed | Should -BeFalse
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+}
+
 Describe 'Gate steps' {
 
   It 'fails a cmdlet-only step listed as native, even after a native step exited 0 (AC-P07-3, negative control)' {
