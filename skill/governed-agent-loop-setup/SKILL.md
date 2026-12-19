@@ -125,17 +125,34 @@ before the status task exists, so the task has a URL to republish.
 ## Step 2: parameterize
 
 Copy from the kit into the target repo, resolving every `{{...}}` token above
-in the copy. Nothing in the kit is edited. Destinations:
+in the copy. Nothing in the kit is edited. `kit-manifest.json` at the kit root is
+the path table of record; this table restates every target it declares, and the
+kit's tests fail if the two disagree. Destinations, written with the swap-point
+tokens you resolved in step 1:
 
 | Kit | Target |
 |---|---|
-| `protocol/pm-tick.md` | `<loop home>/pm-tick.md` (setup-loop copies it; resolve first) |
-| `protocol/packet-TEMPLATE.md` | `<loop home>/packet-TEMPLATE.md` |
-| `protocol/*.schema.json` | `<loop home>/schema/` |
+| `protocol/pm-tick.md` | `{{SP:1:LOOP_HOME}}/pm-tick.md` (setup-loop copies it; resolve first) |
+| `protocol/packet-TEMPLATE.md` | `{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md` |
+| `prompts/agent-dispatch.md` | `{{SP:1:LOOP_HOME}}/agent-dispatch.md` |
+| `protocol/loop-state.schema.json` | `{{SP:1:LOOP_HOME}}/schema/loop-state.schema.json` |
+| `protocol/gate-receipt.schema.json` | `{{SP:1:LOOP_HOME}}/schema/gate-receipt.schema.json` |
+| `protocol/plan.schema.json` | `{{SP:1:LOOP_HOME}}/schema/plan.schema.json` |
+| `protocol/status-snapshot.schema.json` | `{{SP:1:LOOP_HOME}}/schema/status-snapshot.schema.json` |
 | `scripts/gate.template.ps1` | `scripts/gate.ps1`, SWAP 2 and SWAP 7 blocks filled |
 | `scripts/setup-loop.template.ps1` | `scripts/setup-loop.ps1` |
+| `scripts/status-snapshot.template.ps1` | `scripts/status-snapshot.ps1` |
+| `scripts/status-validate.template.ps1` | `scripts/status-validate.ps1` |
+| `status/build-status.template.html` | `{{SP:1:LOOP_HOME}}/status/build-status.html` |
+| `docs/DECISIONS.md` | `{{SP:8:LEDGER_PATH}}`, with a heading for the project's own entries appended |
+| (generated) | `{{SP:8:DEC_QUEUE_PATH}}`, empty, with the kit's header |
+| (generated) | `{{SP:1:LOOP_HOME}}/plan.json` |
+| (generated) | `{{SP:1:LOOP_HOME}}/loop-state.json`, on `{{SP:1:CURSOR_BRANCH}}` only |
+| (generated) | `{{SP:3:RECEIPTS_DIR}}`, which holds gate receipts, reviews and agent receipts |
 | `prompts/*.prompt.md` | not copied into the repo; they become scheduled task prompts |
-| `prompts/agent-dispatch.md` | `<loop home>/agent-dispatch.md` |
+
+Add `.pm-status/` and `.worktrees/` to the target's `.gitignore`. Every other kit
+file (the docs, this skill, and the kit's own checks and tests) is not copied.
 
 After resolving, grep every copied file for `\{\{[A-Z_:0-9]+\}\}`. The only
 permitted survivors are the per-packet tokens in `packet-TEMPLATE.md` and
