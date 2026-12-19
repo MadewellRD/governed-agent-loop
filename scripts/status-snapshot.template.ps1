@@ -72,7 +72,7 @@ foreach ($line in (G @('log', $CursorRef, '--format=%s', '-40'))) {
 }
 
 # ---------------- merge train ----------------
-# Source of record: ops/pm/receipts/PKT-*.json on main (the agent's receipt, added to main by the
+# Source of record: {{SP:3:RECEIPTS_DIR}}/PKT-*.agent.json on main (the agent's receipt, GAL-D39, added to main by the
 # fast-forward). A packet counts as merged when its receipt says complete, or when a PM independent
 # receipt commit on main names it (covers a receipt left at "halted" by a later successful attempt).
 $subjects = @{}
@@ -89,8 +89,9 @@ foreach ($line in (G @('log', $MainRef, '--format=%H|%ct|%s', '-600'))) {
 }
 $merges = @()
 $halted = @()
-foreach ($path in (G @('ls-tree', '--name-only', $MainRef, '{{SP:1:LOOP_HOME}}/receipts/'))) {
-    if ($path -notmatch '{{SP:1:LOOP_HOME}}/receipts/(PKT-[\w-]+)\.json$') { continue }
+$receiptsDir = '{{SP:3:RECEIPTS_DIR}}'.TrimEnd('/') + '/'
+foreach ($path in (G @('ls-tree', '--name-only', $MainRef, $receiptsDir))) {
+    if ($path -notmatch '/(PKT-[\w-]+)\.agent\.json$') { continue }
     $pkt = $Matches[1]
     try { $r = (Show $MainRef $path) | ConvertFrom-Json } catch { continue }
     $addedLine = (G @('log', $MainRef, '--diff-filter=A', '--format=%H|%ct', '--', $path)) | Select-Object -Last 1
