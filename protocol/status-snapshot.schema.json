@@ -1,43 +1,363 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "gal-status-snapshot-v1",
+  "$id": "https://github.com/MadewellRD/governed-agent-loop/protocol/status-snapshot.schema.json",
   "title": "{{PROJECT_NAME}} status snapshot",
-  "description": "Output of scripts/status-snapshot.ps1: a deterministic, read-only rendering of the tree for the build-status page. Everything except `narrative` is computed; `narrative` is written by the status task and labeled as prose on the page. The status task validates a snapshot against this schema and refuses to publish on failure.",
+  "description": "Output of scripts/status-snapshot.ps1: a read-only rendering of the tree for the build-status page, deterministic given the clock. Everything except `narrative` and `loop.scheduler` is computed; the status task writes those two and the page labels the narrative as prose. The top level is closed so no field reaches the page without a computing source (GAL-D30). The status task validates a snapshot against this schema and refuses to publish on failure.",
   "type": "object",
-  "required": ["schema", "generated_at", "generator", "provenance", "repo", "loop", "merges", "throughput", "projection", "phases", "lanes", "decisions", "risks", "invariants"],
+  "required": [
+    "schema",
+    "generated_at",
+    "generator",
+    "provenance",
+    "repo",
+    "loop",
+    "merges",
+    "throughput",
+    "projection",
+    "phases",
+    "lanes",
+    "decisions",
+    "risks",
+    "invariants"
+  ],
   "properties": {
-    "schema": { "const": "gal-status-snapshot-v1" },
-    "generated_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
-    "generator": { "type": "object", "required": ["script", "version", "deterministic"], "properties": { "deterministic": { "const": true } } },
-    "provenance": { "type": "object", "required": ["main", "cursor_branch_tip", "plan", "receipts_on_main"], "properties": { "main": { "type": "string", "pattern": "^[0-9a-f]{40}$" } } },
+    "schema": {
+      "const": "gal-status-snapshot-v1"
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "generator": {
+      "type": "object",
+      "required": [
+        "script",
+        "version",
+        "deterministic_given_clock"
+      ],
+      "properties": {
+        "deterministic_given_clock": {
+          "const": true
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": [
+        "main",
+        "cursor_branch_tip",
+        "plan",
+        "receipts_on_main"
+      ],
+      "properties": {
+        "main": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "project": {
+      "type": "object",
+      "required": [
+        "name",
+        "plan"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "object",
+          "required": [
+            "name"
+          ]
+        }
+      }
+    },
     "repo": {
       "type": "object",
-      "required": ["main_short", "origin_behind", "origin_ahead", "pushed", "last_deploy", "gate"],
+      "required": [
+        "main_short",
+        "origin_behind",
+        "origin_ahead",
+        "pushed",
+        "last_deploy",
+        "gate"
+      ],
       "properties": {
-        "origin_ahead": { "type": "integer", "minimum": 0 }, "origin_behind": { "type": "integer", "minimum": 0 }, "pushed": { "type": "boolean" },
-        "last_deploy": { "type": "object", "required": ["sha", "date", "commits_since", "packets_since"] },
-        "gate": { "type": "object", "required": ["receipts", "passed", "pass_rate_pct"] }
+        "origin_ahead": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "origin_behind": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pushed": {
+          "type": "boolean"
+        },
+        "last_deploy": {
+          "type": "object",
+          "required": [
+            "sha",
+            "date",
+            "commits_since",
+            "packets_since"
+          ]
+        },
+        "gate": {
+          "type": "object",
+          "required": [
+            "receipts",
+            "passed",
+            "pass_rate_pct"
+          ]
+        }
       }
     },
     "loop": {
       "type": "object",
-      "required": ["state", "last_tick", "tick_age_minutes", "lock_held", "empty_tick_streak", "inbox", "queued"],
-      "properties": { "lock_held": { "type": "boolean" }, "empty_tick_streak": { "type": "integer", "minimum": 0 }, "scheduler": { "type": ["object", "null"] } }
+      "required": [
+        "state",
+        "last_tick",
+        "tick_age_minutes",
+        "stale_minutes",
+        "lock_held",
+        "empty_tick_streak",
+        "inbox",
+        "queued"
+      ],
+      "properties": {
+        "lock_held": {
+          "type": "boolean"
+        },
+        "empty_tick_streak": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scheduler": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "stale_minutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     },
-    "merges": { "type": "array", "items": { "type": "object", "required": ["packet", "merged_at", "merged_sha"] } },
-    "halted": { "type": "array" },
-    "carriages": { "type": "array" },
-    "throughput": { "type": "object", "required": ["window_start", "days", "packets", "per_day", "daily", "cumulative"], "properties": { "per_day": { "type": "number", "minimum": 0 } } },
+    "merges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "packet",
+          "merged_at",
+          "merged_sha",
+          "pm_receipt"
+        ],
+        "properties": {
+          "merged_sha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "merged_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+          }
+        }
+      }
+    },
+    "halted": {
+      "type": "array"
+    },
+    "carriages": {
+      "type": "array"
+    },
+    "throughput": {
+      "type": "object",
+      "required": [
+        "window_start",
+        "days",
+        "packets",
+        "per_day",
+        "daily",
+        "cumulative"
+      ],
+      "properties": {
+        "per_day": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
     "projection": {
       "type": "object",
-      "required": ["basis", "scope_units", "done_units", "remaining_units", "packets_per_unit", "packets_per_unit_band", "packets_per_day", "packets_needed", "projected_date", "projected_date_band", "original_end", "factor_is_assumption"],
-      "properties": { "factor_is_assumption": { "const": true } }
+      "required": [
+        "basis",
+        "scope_units",
+        "done_units",
+        "remaining_units",
+        "packets_per_unit",
+        "packets_per_unit_band",
+        "packets_per_day",
+        "packets_needed",
+        "projected_date",
+        "projected_date_band",
+        "original_end",
+        "factor_is_assumption"
+      ],
+      "properties": {
+        "factor_is_assumption": {
+          "const": true
+        }
+      }
     },
-    "phases": { "type": "array", "items": { "type": "object", "required": ["name", "total", "done", "in_progress", "planned", "blocked", "pct_done", "units"] } },
-    "lanes": { "type": "array" },
-    "decisions": { "type": "object", "required": ["open", "recent_rulings"] },
-    "risks": { "type": "array", "items": { "type": "object", "required": ["id", "level", "text"], "properties": { "level": { "enum": ["high", "medium", "low", "info"] } } } },
-    "invariants": { "type": "array", "minItems": 1 },
-    "narrative": { "type": ["string", "null"], "maxLength": 900 }
-  }
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "total",
+          "done",
+          "in_flight",
+          "planned",
+          "blocked",
+          "parked",
+          "cut",
+          "pct_done",
+          "units"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "in_flight": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "planned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cut": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "lanes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "total",
+          "done",
+          "in_flight",
+          "planned",
+          "blocked",
+          "parked",
+          "cut",
+          "pct_done",
+          "units"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "in_flight": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "planned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cut": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "decisions": {
+      "type": "object",
+      "required": [
+        "open",
+        "recent_rulings"
+      ]
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "level",
+          "text"
+        ],
+        "properties": {
+          "level": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "info"
+            ]
+          }
+        }
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "asserted"
+        ]
+      }
+    },
+    "narrative": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 900
+    }
+  },
+  "additionalProperties": false
 }

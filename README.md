@@ -171,7 +171,7 @@ queue is append-only intake and closure lives only in the ledger.
 | `scripts/gate.template.ps1` | The gate skeleton. The binding rule is the load-bearing part. |
 | `scripts/setup-loop.template.ps1` | Arming: tool paths, credentials, execution profile, policy. |
 | `scripts/kit-check.ps1` | The kit's own gate: structural checks that run on every pull request to this repository. Not copied into a target. |
-| `scripts/status-snapshot.template.ps1` | The status plane: a deterministic, read-only rendering of the tree into one JSON document, with provenance shas on every section. |
+| `scripts/status-snapshot.template.ps1` | The status plane: a read-only rendering, deterministic given the clock, of the tree into one JSON document, with provenance shas on every section. |
 | `scripts/status-validate.template.ps1` | Gates publication of a snapshot: schema plus semantic checks; the status task refuses to publish on failure. |
 | `protocol/plan.schema.json` | The plan of record: every unit of work, its lane and phase, its status, its evidence, its conflicts. Countable, under the gate. |
 | `protocol/status-snapshot.schema.json` | The snapshot contract the page renders and the validator enforces. |
