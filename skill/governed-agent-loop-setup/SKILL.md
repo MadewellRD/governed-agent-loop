@@ -124,11 +124,13 @@ before the status task exists, so the task has a URL to republish.
 
 ## Step 2: parameterize
 
-Copy from the kit into the target repo, resolving every `{{...}}` token above
-in the copy. Nothing in the kit is edited. `kit-manifest.json` at the kit root is
-the path table of record; this table restates every target it declares, and the
-kit's tests fail if the two disagree. Destinations, written with the swap-point
-tokens you resolved in step 1:
+Copy the whole kit to a scratch directory outside the target repo, resolving
+every `{{...}}` token above in the copy. Nothing in the kit itself is edited, and
+nothing is written into the target yet: step 3's setup-loop reads the resolved
+copy as its `-KitRoot` and places each file. `kit-manifest.json` at the kit root
+is the path table of record (GAL-D38); this table restates every target it
+declares, and the kit's tests fail if the two disagree. Destinations, written
+with the swap-point tokens you resolved in step 1:
 
 | Kit | Target |
 |---|---|
@@ -151,14 +153,16 @@ tokens you resolved in step 1:
 | (generated) | `{{SP:3:RECEIPTS_DIR}}`, which holds gate receipts, reviews and agent receipts |
 | `prompts/*.prompt.md` | not copied into the repo; they become scheduled task prompts |
 
-Add `.pm-status/` and `.worktrees/` to the target's `.gitignore`. Every other kit
-file (the docs, this skill, and the kit's own checks and tests) is not copied.
+setup-loop adds `.pm-status/` and `.worktrees/` to the target's `.gitignore`.
+Every other kit file (the docs, this skill, and the kit's own checks and tests)
+is not copied. You write `plan.json` yourself, from the registry collected in
+step 1; setup-loop does not.
 
-After resolving, grep every copied file for `\{\{[A-Z_:0-9]+\}\}`. The only
+After resolving, grep the resolved copy for `\{\{[A-Z_:0-9]+\}\}`. The only
 permitted survivors are the per-packet tokens in `packet-TEMPLATE.md` and
 `agent-dispatch.md` (`{{NNN}}`, `{{sha}}`, `{{type}}`, `{{criterion}}`,
 `{{invariant}}`, `{{1}}`) and the legend line in `pm-tick.md`. Anything else
-unresolved is a setup failure; fix it before step 3.
+unresolved is a setup failure, and setup-loop refuses to run on it.
 
 Do not edit the binding block of `gate.ps1`. If the user's receipts directory
 differs from the default, pass it as the `-ReceiptsDir` parameter; the block
@@ -166,16 +170,22 @@ itself stays byte-identical to the kit.
 
 ## Step 3: run setup-loop
 
-From the target repo root, on a non-main branch, under the account the
-supervisor will run as:
+From the target repo root, with HEAD on a branch other than main and main
+checked out nowhere, under the account the supervisor will run as:
 
-    pwsh -NoProfile -Command ./scripts/setup-loop.ps1 -ProjectName "<name>" [-MainBranch ...] [-LoopBranch ...] [-ReceiptsDir ...] [-OpsDir ...]
+    pwsh -NoProfile -Command "& '<resolved kit>/scripts/setup-loop.template.ps1' -ProjectName '<name>' -KitRoot '<resolved kit>' [-MainBranch ...] [-LoopBranch ...] [-WorktreePath ...] [-LoopHome ...] [-ReceiptsDir ...] [-LedgerPath ...] [-DecQueuePath ...]"
 
-It is idempotent. Read its output. It must end with `all loop paths present`,
-`no unresolved placeholders in protocol`, and a commit on the loop branch, or a
-`skip nothing to commit` on a re-run. If it prints a warning about unresolved
-placeholders, go back to step 2. If it fails a precondition, report the exact
-line and stop.
+It does two things. It creates the loop branch from main, checked out at the
+cursor worktree, whose only commit is the initial cursor; the supervisor
+identity is set in that worktree's own config and nowhere else. And it creates
+the arming branch `ops/arm-gal` from main, holding every file the manifest
+places on main, and does not merge it. Review that branch with the user and
+merge it through the project's own gate before step 4: the protocol reads every
+loop file except the cursor from main.
+
+It is idempotent: a re-run with both branches present changes nothing and exits
+0. If it fails a precondition it exits 1 before creating anything; report the
+exact line and stop.
 
 ## Step 4: the six scheduled tasks
 
@@ -298,7 +308,8 @@ evidence you used:
   real steps replaced by `exit 0`, writes a receipt whose `bound_tree_hash`
   equals an independent SHA-256 over the sorted `git ls-files -s` manifest with
   the receipts dir excluded, and whose `binds_commit` is `true`.
-- The cursor validates against `loop-state.schema.json` and is at tick 0.
+- The cursor validates against `loop-state.schema.json`, and its `last_tick` is
+  null because no tick has run.
 - All six tasks exist with the expected cadences, models and permission modes,
   read back from the scheduler's task records. Every task runs with automatic
   approval. No trigger of the supervisor (gatekeeper, supervisor, decision
@@ -330,6 +341,7 @@ evidence you used:
   appears).
 
 If any item fails, the loop is not armed. Say which, and what the fix is. When
-all pass, tell the user the time of the first scheduled tick and that the
-first handoff will appear in `<loop home>/PM-HANDOFF.md` on the loop branch.
+all pass, tell the user the time of the first scheduled tick and that its
+result will appear in the cursor's `last_tick_result` on the loop branch, in a
+commit whose subject is `cursor: tick <tick-id> <class>` (GAL-D41).
 Do not summarize the method; point them at the kit's `docs/METHOD.md`.

@@ -1,284 +1,361 @@
 <#
 .SYNOPSIS
-  Arms a Governed Agent Loop in an existing repository. Idempotent. Mutates
-  only the loop's own paths; never touches product code or product branches.
+  Arms a Governed Agent Loop in an existing repository. Idempotent.
 
 .DESCRIPTION
-  Creates the loop branch, the supervisor worktree, the cursor, the ledgers,
-  the packet directory, the receipts directory, and the protocol file. Then
-  verifies every path the protocol references actually exists and prints the
-  values the scheduled tasks must be created with.
+  Reads the resolved kit at -KitRoot and its kit-manifest.json, the kit's one
+  path table (GAL-D38), and then does two things.
 
-  This script does NOT create scheduled tasks. The scheduler is a product
-  outside the repository and its credentials never belong in a script. The
-  final section prints exactly what to create and where to paste the prompts.
+  1. Creates the loop branch from main, checks it out at -WorktreePath, sets the
+     supervisor commit identity in that worktree's own config, and commits the
+     initial cursor as the branch's only commit. Only the cursor lives on the
+     loop branch (GAL-D05).
 
-  Run from the repository root under the same account the supervisor will run
-  as, so that filesystem ownership and git safe.directory settings are settled
-  before the first tick, not during it:
+  2. Creates the arming branch from main in a temporary worktree, writes every
+     file the manifest places on main (the kit files, the ledger with a heading
+     for the project's own entries, the empty decision queue, the receipts
+     directory and the .gitignore lines), commits them as the supervisor
+     identity, and removes the temporary worktree. The arming branch is not
+     merged: the operator merges it through the project's own gate.
 
-      pwsh -NoProfile -Command ./scripts/setup-loop.ps1 -ProjectName "<name>"
+  It never checks out main, never writes user.* to the shared git config, and
+  creates no scheduled task. The setup skill's step 4 table is the source for
+  those.
 
-  Re-running is safe: every creation is conditional, nothing is overwritten,
-  and a pre-existing cursor is left exactly as found.
+  Run from the target repository, on a branch other than main, under the
+  account the supervisor will run as:
 
-.NOTES
-  Placeholders in the kit ({{SP:n:NAME}}, {{PROJECT_NAME}}, ...) are resolved
-  by the setup skill before this script runs. This script takes the resolved
-  values as parameters so it can be run by hand as well.
+      pwsh -NoProfile -Command "& '<resolved kit>/scripts/setup-loop.template.ps1' -ProjectName '<name>' -KitRoot '<resolved kit>'"
+
+  A re-run with both branches present changes nothing and exits 0. Every
+  precondition fails closed with exit 1 before any branch is created.
 #>
 
 [CmdletBinding()]
 param(
+    # The project's name, used in the ledger heading, the queue header and the
+    # default supervisor identity.
     [Parameter(Mandatory)] [string] $ProjectName,
 
-    # SP:1 the bus. The loop branch and where the supervisor checks it out.
-    [string] $LoopBranch       = 'ops/pm-loop',
-    [string] $WorktreePath     = '.worktrees/pm-setup',
+    # The kit, copied and with every swap-point token resolved by the setup
+    # skill's step 2. It must contain kit-manifest.json.
+    [Parameter(Mandatory)] [string] $KitRoot,
 
-    # SP:3 receipts and SP:4 ledgers, repo-relative.
-    [string] $ReceiptsDir      = 'docs/gate-receipts',
-    [string] $OpsDir           = 'ops/pm',
+    # SP:1 the integration branch. Never checked out by this script.
+    [string] $MainBranch = 'main',
 
-    # SP:5 the authoritative product branch. Never checked out by this script.
-    [string] $MainBranch       = 'main',
+    # SP:1 the cursor's own branch, and the worktree that holds it.
+    [string] $LoopBranch = 'ops/pm-loop',
+    [string] $WorktreePath = '.worktrees/pm-setup',
+
+    # SP:1 the loop files directory, repo-relative.
+    [string] $LoopHome = 'ops/pm',
+
+    # SP:3 the receipts directory, repo-relative.
+    [string] $ReceiptsDir = 'docs/gate-receipts',
+
+    # SP:8 the decision ledger and the pending-decisions queue, repo-relative.
+    [string] $LedgerPath = 'docs/DECISIONS.md',
+    [string] $DecQueuePath = 'ops/pm/DEC-PENDING.md',
+
+    # The branch that carries everything the loop needs on main, for the
+    # operator to merge through the project's gate.
+    [string] $ArmBranch = 'ops/arm-gal',
 
     # Supervisor commit identity. A distinct identity is a traceability
-    # requirement, not a convenience: it is how a reader tells a supervisor
-    # commit from an operator commit.
-    [string] $PmGitName        = "$ProjectName PM",
-    [string] $PmGitEmail       = "pm@$($ProjectName.ToLower() -replace '[^a-z0-9]','-').invalid",
-
-    # Lock and liveness parameters, written into the cursor for the tick to read.
-    [int]    $LockStaleMinutes      = 50,
-    [int]    $LivenessGraceMinutes  = 240,
-
-    # Where the kit's protocol file lives relative to this script.
-    [string] $KitProtocolFile  = (Join-Path $PSScriptRoot '..' 'protocol' 'pm-tick.md')
+    # requirement: it is how a reader tells a supervisor commit from an
+    # operator commit. Set in the loop worktree's own config only.
+    [string] $PmGitName = "$ProjectName Automation",
+    [string] $PmGitEmail = "automation@$($ProjectName.ToLowerInvariant() -replace '[^a-z0-9]', '-').invalid"
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-function Step($msg) { Write-Host "== $msg" }
-function Ok($msg)   { Write-Host "   ok   $msg" }
-function Skip($msg) { Write-Host "   skip $msg (already present)" }
-function Fail($msg) { Write-Error "setup: $msg"; exit 1 }
+function Write-Line([string] $Message) { [Console]::Out.WriteLine($Message) }
 
-# ---------------------------------------------------------------------------
-# 0. Preconditions. Fail closed.
-# ---------------------------------------------------------------------------
-Step 'preconditions'
-$repoRoot = (& git rev-parse --show-toplevel 2>$null)
-if (-not $repoRoot) { Fail 'not inside a git repository' }
-Set-Location $repoRoot
-
-if (-not (& git rev-parse --verify --quiet "refs/heads/$MainBranch")) {
-    Fail "branch '$MainBranch' does not exist; the loop needs an authoritative product branch to serve"
-}
-Ok "repo $repoRoot, main branch $MainBranch"
-
-$current = (& git rev-parse --abbrev-ref HEAD)
-if ($current -eq $MainBranch) {
-    # The supervisor's cardinal rule: main is never checked out in the
-    # supervisor's working copy, because `git fetch . <branch>:main` refuses
-    # to update a checked-out branch and the merge step would silently fall
-    # back to something worse. Setup refuses to run from that state.
-    Fail "'$MainBranch' is checked out here. Run setup from a non-main branch or a separate worktree (see docs/DECISIONS.md GAL-D05)."
-}
-Ok "HEAD is on '$current', not '$MainBranch'"
-
-if (-not (Test-Path $KitProtocolFile)) { Fail "kit protocol file not found at $KitProtocolFile" }
-
-# ---------------------------------------------------------------------------
-# 1. Loop branch. Created from main's current tip so history is shared.
-# ---------------------------------------------------------------------------
-Step "loop branch $LoopBranch"
-if (& git rev-parse --verify --quiet "refs/heads/$LoopBranch") {
-    Skip $LoopBranch
-} else {
-    & git branch $LoopBranch $MainBranch | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "could not create $LoopBranch" }
-    Ok "created from $MainBranch"
+function Exit-Setup([string] $Message) {
+    [Console]::Error.WriteLine("setup: FAIL $Message")
+    exit 1
 }
 
-# ---------------------------------------------------------------------------
-# 2. Supervisor worktree on the loop branch. The tick runs here, and only here.
-# ---------------------------------------------------------------------------
-Step "worktree $WorktreePath"
-$wtAbs = Join-Path $repoRoot $WorktreePath
-$existing = (& git worktree list --porcelain) -join "`n"
-if ($existing -match [regex]::Escape($wtAbs.Replace('\','/'))) {
-    Skip $WorktreePath
-} elseif (Test-Path $wtAbs) {
-    Fail "$WorktreePath exists but is not a registered worktree; refusing to overwrite"
-} else {
-    New-Item -ItemType Directory -Force -Path (Split-Path $wtAbs) | Out-Null
-    & git worktree add $wtAbs $LoopBranch | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "git worktree add failed" }
-    Ok 'added'
+function Invoke-Git {
+    param(
+        [Parameter(Mandatory)] [string[]] $GitArgs,
+        [switch] $AllowFailure
+    )
+    $ErrorActionPreference = 'Continue'
+    $out = @(& git @GitArgs 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and -not $AllowFailure) {
+        Exit-Setup "git $($GitArgs -join ' ') exited $code`: $($out -join ' ')"
+    }
+    return [pscustomobject]@{ Code = $code; Out = $out }
 }
 
-# Everything below operates inside the worktree.
-Push-Location $wtAbs
-try {
-    # Supervisor identity, local to this worktree's repo config. Never global.
-    & git config user.name  $PmGitName
-    & git config user.email $PmGitEmail
-    Ok "supervisor identity '$PmGitName <$PmGitEmail>' (local config)"
-
-    # -----------------------------------------------------------------------
-    # 3. Directories and ledgers. Create only what is absent.
-    # -----------------------------------------------------------------------
-    Step 'ledgers and directories'
-    $dirs = @($OpsDir, (Join-Path $OpsDir 'packets'), (Join-Path $OpsDir 'receipts'), $ReceiptsDir, 'docs')
-    foreach ($d in $dirs) {
-        if (Test-Path $d) { Skip $d } else { New-Item -ItemType Directory -Force -Path $d | Out-Null; Ok "mkdir $d" }
-    }
-    # .gitkeep so empty dirs survive the first commit.
-    foreach ($d in @((Join-Path $OpsDir 'packets'), (Join-Path $OpsDir 'receipts'), $ReceiptsDir)) {
-        $k = Join-Path $d '.gitkeep'
-        if (-not (Test-Path $k)) { New-Item -ItemType File -Path $k | Out-Null }
-    }
-
-    $nowZ = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-
-    $ledgers = @{
-        (Join-Path $OpsDir 'DEC-PENDING.md') = @"
-# ${ProjectName}: pending operator decisions
-
-Append-only. The supervisor stages questions here; the operator answers in
-session and the ruling is recorded in docs/DECISIONS.md. A ruling originates
-in the ledger, never in a prompt or a handoff (GAL-D07). Corrections append
-beside the original entry; nothing here is ever rewritten.
-
-<!-- entries below; newest last -->
-"@
-        (Join-Path $OpsDir 'PM-HANDOFF.md') = @"
-# ${ProjectName}: supervisor handoff
-
-One entry per tick, newest first. Each entry names the tick number, the main
-tip at start and end, what was harvested, what was dispatched, and what the
-next tick must do. A handoff describes; it never rules.
-
-<!-- entries below; newest first -->
-"@
-        'docs/DECISIONS.md' = @"
-# ${ProjectName}: decision ledger
-
-Append-only. Entries are numbered D01, D02, ... Each entry carries: date,
-status (proposed | ratified | superseded), the question, the ruling, the
-rationale, and consequences. A ratified entry is never edited; a correction
-is a new entry that references the original. See the kit's docs/DECISIONS.md
-for the format and GAL-D01..D12 for the loop's own decisions.
-
-<!-- entries below; newest last -->
-"@
-    }
-    foreach ($kv in $ledgers.GetEnumerator()) {
-        if (Test-Path $kv.Key) { Skip $kv.Key }
-        else { Set-Content -Path $kv.Key -Value $kv.Value -Encoding utf8 -NoNewline; Ok "wrote $($kv.Key)" }
-    }
-
-    # -----------------------------------------------------------------------
-    # 4. The cursor. Only created if absent; an existing cursor is state and
-    #    is never regenerated by setup.
-    # -----------------------------------------------------------------------
-    Step 'cursor'
-    $cursorPath = Join-Path $OpsDir 'loop-state.json'
-    if (Test-Path $cursorPath) {
-        Skip $cursorPath
-    } else {
-        $mainTip = (& git rev-parse "refs/heads/$MainBranch")
-        $cursor = [ordered]@{
-            schema              = 'gal-cursor-v1'
-            project             = $ProjectName
-            tick                = 0
-            updated_utc         = $nowZ
-            main_branch         = $MainBranch
-            main_tip_at_last_tick = $mainTip
-            in_flight           = $null
-            last_harvest        = $null
-            merge_hold          = [ordered]@{ active = $false; reason = $null; set_utc = $null }
-            lock                = [ordered]@{
-                ref           = 'refs/pm/tick-lock'
-                stale_minutes = $LockStaleMinutes
-            }
-            liveness            = [ordered]@{
-                rule          = 'terminal-status-only'
-                grace_minutes = $LivenessGraceMinutes
-            }
-            dec_pending_inbox   = @()
-            notes               = 'Created by setup-loop. The tick owns this file from here on.'
+function Get-WorktreeEntry {
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $current = $null
+    foreach ($line in (Invoke-Git -GitArgs @('worktree', 'list', '--porcelain')).Out) {
+        if ($line.StartsWith('worktree ')) {
+            $current = [pscustomobject]@{ Path = [System.IO.Path]::GetFullPath($line.Substring(9)).TrimEnd('\', '/'); Branch = $null }
+            $entries.Add($current)
+        } elseif ($line.StartsWith('branch ') -and $null -ne $current) {
+            $current.Branch = $line.Substring(7)
         }
-        ($cursor | ConvertTo-Json -Depth 6) | Set-Content -Path $cursorPath -Encoding utf8 -NoNewline
-        Ok "wrote $cursorPath at tick 0, main tip $($mainTip.Substring(0,12))"
     }
+    return , $entries.ToArray()
+}
 
-    # -----------------------------------------------------------------------
-    # 5. Protocol file. Copied from the kit, never overwritten; the operator
-    #    edits the copy and the tick reads the copy.
-    # -----------------------------------------------------------------------
-    Step 'protocol'
-    $protoDest = Join-Path $OpsDir 'pm-tick.md'
-    if (Test-Path $protoDest) { Skip $protoDest }
-    else { Copy-Item $KitProtocolFile $protoDest; Ok "copied protocol to $protoDest" }
+function Test-OnMain([string] $RepoPath) {
+    return (Invoke-Git -GitArgs @('cat-file', '-e', "refs/heads/${MainBranch}:$RepoPath") -AllowFailure).Code -eq 0
+}
 
-    # -----------------------------------------------------------------------
-    # 6. Verification. Every path the protocol references must exist, and no
-    #    unresolved kit placeholder may remain in the copied protocol.
-    # -----------------------------------------------------------------------
-    Step 'verification'
-    $required = @($cursorPath, $protoDest, (Join-Path $OpsDir 'DEC-PENDING.md'),
-                  (Join-Path $OpsDir 'PM-HANDOFF.md'), 'docs/DECISIONS.md',
-                  (Join-Path $OpsDir 'packets'), (Join-Path $OpsDir 'receipts'), $ReceiptsDir)
-    $missing = @($required | Where-Object { -not (Test-Path $_) })
-    if ($missing.Count) { Fail "missing after setup: $($missing -join ', ')" }
-    Ok 'all loop paths present'
+# Swap-point tokens are assembled here so this file, which is itself copied,
+# carries no literal token for the placeholder check below to find.
+$open = '{' + '{'
+$close = '}' + '}'
+$tokenMap = [ordered]@{
+    ($open + 'SP:1:LOOP_HOME' + $close)      = $LoopHome.TrimEnd('/')
+    ($open + 'SP:3:RECEIPTS_DIR' + $close)   = $ReceiptsDir.TrimEnd('/')
+    ($open + 'SP:8:LEDGER_PATH' + $close)    = $LedgerPath
+    ($open + 'SP:8:DEC_QUEUE_PATH' + $close) = $DecQueuePath
+}
+function Resolve-Target([string] $Target) {
+    $resolved = $Target
+    foreach ($k in $tokenMap.Keys) { $resolved = $resolved.Replace($k, $tokenMap[$k]) }
+    if ($resolved.Contains($open)) { Exit-Setup "kit-manifest.json target '$Target' uses a token this script does not map" }
+    return $resolved.TrimEnd('/')
+}
 
-    $unresolved = Select-String -Path $protoDest -Pattern '\{\{[A-Z_:0-9]+\}\}' -AllMatches |
-        ForEach-Object { $_.Matches } | ForEach-Object { $_.Value } | Sort-Object -Unique
-    if ($unresolved) {
-        Write-Warning "unresolved placeholders in ${protoDest}: $($unresolved -join ' ')"
-        Write-Warning 'resolve them before the first tick; the tick protocol halts on contradiction, and an unresolved token is one'
-    } else { Ok 'no unresolved placeholders in protocol' }
+# ---------------------------------------------------------------------------
+# 0. Preconditions. Each fails closed, and all of them run before any branch,
+#    worktree or config value is created.
+# ---------------------------------------------------------------------------
+Write-Line '== preconditions'
+if ($PSVersionTable.PSVersion -lt [version]'7.4') { Exit-Setup "PowerShell 7.4 or later is required; found $($PSVersionTable.PSVersion)" }
 
-    if ((& git rev-parse --abbrev-ref HEAD) -ne $LoopBranch) { Fail "worktree is not on $LoopBranch" }
-    Ok "worktree on $LoopBranch"
+$top = Invoke-Git -GitArgs @('rev-parse', '--show-toplevel') -AllowFailure
+if ($top.Code -ne 0 -or $top.Out.Count -eq 0) { Exit-Setup 'not inside a git repository' }
+$repoRoot = [System.IO.Path]::GetFullPath($top.Out[0]).TrimEnd('\', '/')
+Set-Location -LiteralPath $repoRoot
 
-    # -----------------------------------------------------------------------
-    # 7. Commit the arming as the supervisor identity, on the loop branch only.
-    # -----------------------------------------------------------------------
-    Step 'commit'
-    & git add -- $OpsDir $ReceiptsDir docs/DECISIONS.md
-    & git diff --cached --quiet
-    if ($LASTEXITCODE -eq 0) {
-        Skip 'nothing to commit'
+if ((Invoke-Git -GitArgs @('rev-parse', '--verify', '--quiet', "refs/heads/$MainBranch") -AllowFailure).Code -ne 0) {
+    Exit-Setup "branch '$MainBranch' does not exist; the loop needs an integration branch to serve"
+}
+
+# The protocol fast-forwards main with `git fetch . <branch>:main`, which git
+# refuses while main is checked out in any worktree. Setup refuses that state.
+$worktrees = Get-WorktreeEntry
+$mainHolders = @($worktrees | Where-Object { $_.Branch -eq "refs/heads/$MainBranch" })
+if ($mainHolders.Count -gt 0) {
+    Exit-Setup "'$MainBranch' is checked out at $($mainHolders[0].Path). Run setup with HEAD on another branch, and keep main checked out nowhere."
+}
+Write-Line "   ok   repo $repoRoot; '$MainBranch' exists and is checked out nowhere"
+
+$kit = Resolve-Path -LiteralPath $KitRoot -ErrorAction SilentlyContinue
+if ($null -eq $kit) { Exit-Setup "kit root '$KitRoot' does not exist" }
+$kitPath = $kit.ProviderPath
+$manifestPath = Join-Path -Path $kitPath -ChildPath 'kit-manifest.json'
+if (-not (Test-Path -LiteralPath $manifestPath)) { Exit-Setup "kit root '$kitPath' has no kit-manifest.json" }
+try { $manifest = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json }
+catch { Exit-Setup "kit-manifest.json does not parse: $($_.Exception.Message)" }
+if ($manifest.schema -ne 'gal-kit-manifest-v1') { Exit-Setup "kit-manifest.json schema is '$($manifest.schema)'; expected gal-kit-manifest-v1" }
+Write-Line "   ok   kit $kitPath"
+
+# Classify every manifest entry this script acts on.
+$copies = [System.Collections.Generic.List[object]]::new()
+$queueTarget = $null
+$receiptsTarget = $null
+$cursorTarget = $null
+foreach ($entry in @($manifest.entries)) {
+    if ($entry.branch -eq 'cursor') {
+        if ($entry.kind -ne 'cursor') { Exit-Setup "kit-manifest.json places a '$($entry.kind)' entry on the cursor branch; only the cursor lives there" }
+        $cursorTarget = Resolve-Target $entry.target
+        continue
+    }
+    if ($entry.branch -ne 'main') { continue }
+    $target = Resolve-Target $entry.target
+    if ($null -ne $entry.kit) {
+        if ($entry.kit.Contains('*')) { Exit-Setup "kit-manifest.json entry '$($entry.kit)' is a pattern; an entry copied to main names one file" }
+        $source = Join-Path -Path $kitPath -ChildPath $entry.kit
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { Exit-Setup "kit file '$($entry.kit)' is missing from $kitPath" }
+        $copies.Add([pscustomobject]@{ Kit = $entry.kit; Source = $source; Target = $target; Kind = $entry.kind })
+    } elseif ($entry.kind -eq 'queue') {
+        $queueTarget = $target
+    } elseif ($entry.kind -eq 'receipts') {
+        $receiptsTarget = $target
+    } elseif ($entry.kind -eq 'plan') {
+        Write-Line "   note $target is seeded by the setup skill from the project's registry; this script does not write it"
     } else {
-        $msg = "ops: arm governed agent loop for $ProjectName`n`nCreated by setup-loop. Loop branch $LoopBranch, cursor at tick 0.`nNOT A PRODUCT CHANGE: touches only loop paths."
-        & git commit -q -m $msg
-        if ($LASTEXITCODE -ne 0) { Fail 'commit failed' }
-        Ok "committed $(& git rev-parse --short HEAD) on $LoopBranch"
+        Exit-Setup "kit-manifest.json entry of kind '$($entry.kind)' has no kit file and is not one this script generates"
     }
 }
-finally { Pop-Location }
+if ($null -eq $cursorTarget) { Exit-Setup 'kit-manifest.json declares no cursor entry' }
+if ($null -eq $queueTarget) { Exit-Setup 'kit-manifest.json declares no decision queue entry' }
+if ($null -eq $receiptsTarget) { Exit-Setup 'kit-manifest.json declares no receipts entry' }
+
+# No swap-point token survives in anything this script copies. The per-packet
+# tokens the setup skill names are the only permitted survivors, and only in
+# the two files that carry them.
+$packetFiles = @('protocol/packet-TEMPLATE.md', 'prompts/agent-dispatch.md')
+$packetTokens = @(($open + 'NNN' + $close), ($open + '1' + $close))
+$unresolved = [System.Collections.Generic.List[string]]::new()
+foreach ($c in $copies) {
+    $body = [System.IO.File]::ReadAllText($c.Source)
+    foreach ($m in [regex]::Matches($body, '\{\{[A-Z_:0-9]+\}\}')) {
+        if ($packetFiles -contains $c.Kit -and $packetTokens -contains $m.Value) { continue }
+        $unresolved.Add("$($c.Kit): $($m.Value)")
+    }
+}
+if ($unresolved.Count -gt 0) {
+    Exit-Setup "unresolved placeholders in the kit; resolve them (setup skill step 2) and re-run: $(@($unresolved | Sort-Object -Unique) -join '; ')"
+}
+Write-Line "   ok   $($copies.Count) kit files to place on main, no unresolved placeholders"
+
+# Worktree paths: a path that exists but is not a registered worktree is a
+# refusal, never an overwrite.
+$loopAbs = [System.IO.Path]::GetFullPath((Join-Path -Path $repoRoot -ChildPath $WorktreePath)).TrimEnd('\', '/')
+$loopRegistered = @($worktrees | Where-Object { $_.Path -eq $loopAbs })
+if ($loopRegistered.Count -gt 0) {
+    if ($loopRegistered[0].Branch -ne "refs/heads/$LoopBranch") { Exit-Setup "$WorktreePath is a worktree on '$($loopRegistered[0].Branch)', not '$LoopBranch'" }
+} elseif (Test-Path -LiteralPath $loopAbs) {
+    Exit-Setup "$WorktreePath exists but is not a registered worktree; refusing to overwrite it"
+}
+$loopBranchExists = (Invoke-Git -GitArgs @('rev-parse', '--verify', '--quiet', "refs/heads/$LoopBranch") -AllowFailure).Code -eq 0
+$armBranchExists = (Invoke-Git -GitArgs @('rev-parse', '--verify', '--quiet', "refs/heads/$ArmBranch") -AllowFailure).Code -eq 0
+$armAbs = [System.IO.Path]::GetFullPath((Join-Path -Path $repoRoot -ChildPath '.worktrees/arm-gal')).TrimEnd('\', '/')
+if (-not $armBranchExists -and (Test-Path -LiteralPath $armAbs)) {
+    Exit-Setup ".worktrees/arm-gal exists; it is the arming branch's temporary worktree and must be absent before arming"
+}
 
 # ---------------------------------------------------------------------------
-# 8. What the operator does next. Printed, not done: the scheduler lives
-#    outside the repo and its credentials never enter a script.
+# 1. Loop branch, its worktree, the supervisor identity, and the cursor.
 # ---------------------------------------------------------------------------
-Write-Host ''
-Write-Host '== next: create the scheduled tasks (outside this script)'
-Write-Host @"
-   1. Tick        hourly, requires the computer, prompt = prompts/tick.prompt.md
-                  working dir: $WorktreePath   branch: $LoopBranch
-   2. Digest      daily,  requires the computer, prompt = prompts/digest.prompt.md
-   3. Watchdog A  every 4h, requires the computer, prompt = prompts/watchdog-device.prompt.md
-   4. Watchdog B  every 6h, cloud (no computer), prompt = prompts/watchdog-cloud.prompt.md
-   Model: tick and digest on the strongest model you will pay for; watchdogs on
-   the cheapest that can read a run record (GAL-D12). Device-bound tasks carry
-   their model in the signed session request; set it at creation.
-   Then write the first packet into $OpsDir/packets/ from protocol/packet-TEMPLATE.md
-   and let the next tick pick it up. Do not hand-run the tick protocol.
-"@
+Write-Line "== loop branch $LoopBranch at $WorktreePath"
+if ($loopRegistered.Count -gt 0) {
+    Write-Line "   skip worktree already registered on $LoopBranch"
+} elseif ($loopBranchExists) {
+    $null = Invoke-Git -GitArgs @('worktree', 'add', $loopAbs, $LoopBranch)
+    Write-Line "   ok   worktree added on the existing $LoopBranch"
+} else {
+    $null = Invoke-Git -GitArgs @('worktree', 'add', '-b', $LoopBranch, $loopAbs, $MainBranch)
+    Write-Line "   ok   $LoopBranch created from $MainBranch"
+}
+
+# Per-worktree identity. Without extensions.worktreeConfig, a user.* write in a
+# linked worktree lands in the shared config and changes the operator's own
+# commits.
+if (@((Invoke-Git -GitArgs @('config', '--get', 'extensions.worktreeConfig') -AllowFailure).Out) -notcontains 'true') {
+    $null = Invoke-Git -GitArgs @('config', 'extensions.worktreeConfig', 'true')
+    Write-Line '   ok   extensions.worktreeConfig enabled'
+}
+foreach ($pair in @(@('user.name', $PmGitName), @('user.email', $PmGitEmail))) {
+    $have = Invoke-Git -GitArgs @('-C', $loopAbs, 'config', '--worktree', '--get', $pair[0]) -AllowFailure
+    if ($have.Code -eq 0 -and $have.Out.Count -gt 0 -and $have.Out[0] -ceq $pair[1]) { continue }
+    $null = Invoke-Git -GitArgs @('-C', $loopAbs, 'config', '--worktree', $pair[0], $pair[1])
+    Write-Line "   ok   $($pair[0]) set in the loop worktree's own config"
+}
+
+$cursorAbs = Join-Path -Path $loopAbs -ChildPath $cursorTarget
+if ((Invoke-Git -GitArgs @('cat-file', '-e', "refs/heads/${LoopBranch}:$cursorTarget") -AllowFailure).Code -eq 0) {
+    Write-Line "   skip cursor $cursorTarget already committed on $LoopBranch; left as it is"
+} elseif (Test-Path -LiteralPath $cursorAbs) {
+    Exit-Setup "$cursorTarget exists in $WorktreePath but is not committed on $LoopBranch; refusing to overwrite it"
+} else {
+    $cursor = [ordered]@{
+        schema              = 'gal-cursor-v1'
+        state               = 'idle'
+        current_packet      = $null
+        job_id              = $null
+        last_job_id         = $null
+        branch              = $null
+        worktree            = $null
+        attempt             = 1
+        merge_hold          = [ordered]@{ active = $false }
+        lock                = $null
+        lock_history        = @()
+        queued              = @()
+        parked              = @()
+        closed_this_tick    = @()
+        dec_pending_inbox   = @()
+        pending_bookkeeping = @()
+        carriage            = $null
+        last_tick           = $null
+        last_tick_result    = 'armed by setup-loop; no tick has run'
+        notes               = ''
+    }
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cursorAbs)
+    [System.IO.File]::WriteAllText($cursorAbs, (($cursor | ConvertTo-Json -Depth 5) + "`n"), [System.Text.UTF8Encoding]::new($false))
+    $null = Invoke-Git -GitArgs @('-C', $loopAbs, 'add', '--', $cursorTarget)
+    $null = Invoke-Git -GitArgs @('-C', $loopAbs, 'commit', '-q', '-m', 'cursor: armed by setup-loop')
+    Write-Line "   ok   cursor committed on $LoopBranch; an empty queue makes the gatekeeper fire, the intended fail-open start"
+}
+
+# ---------------------------------------------------------------------------
+# 2. Arming branch: everything the manifest places on main, never merged here.
+# ---------------------------------------------------------------------------
+Write-Line "== arming branch $ArmBranch"
+if ($armBranchExists) {
+    Write-Line "   skip $ArmBranch already exists; left as it is"
+} else {
+    $null = Invoke-Git -GitArgs @('worktree', 'add', '-b', $ArmBranch, $armAbs, $MainBranch)
+    try {
+        foreach ($c in $copies) {
+            if (Test-OnMain $c.Target) { Write-Line "   skip $($c.Target) is already on $MainBranch; left as it is"; continue }
+            $dst = Join-Path -Path $armAbs -ChildPath $c.Target
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)
+            if ($c.Kind -eq 'ledger') {
+                $ledger = [System.IO.File]::ReadAllText($c.Source).TrimEnd() + "`n`n---`n`n## $ProjectName decisions`n`nThe project's own entries begin at D01 below, in the format above. Cite a GAL entry by id where a project decision applies one.`n"
+                [System.IO.File]::WriteAllText($dst, $ledger, [System.Text.UTF8Encoding]::new($false))
+            } else {
+                Copy-Item -LiteralPath $c.Source -Destination $dst
+            }
+            Write-Line "   ok   $($c.Kit) to $($c.Target)"
+        }
+
+        if (Test-OnMain $queueTarget) {
+            Write-Line "   skip $queueTarget is already on $MainBranch; left as it is"
+        } else {
+            $queueAbs = Join-Path -Path $armAbs -ChildPath $queueTarget
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $queueAbs)
+            $queue = "# ${ProjectName}: pending operator decisions`n`nAppend-only intake (GAL-D15). The supervisor parks a question here with its`ncontext, options and a recommendation. An item is closed by the entry in`n``$LedgerPath`` that answers it, never by editing this file. A correction is`nappended beside the entry it corrects.`n`n<!-- entries below; newest last -->`n"
+            [System.IO.File]::WriteAllText($queueAbs, $queue, [System.Text.UTF8Encoding]::new($false))
+            Write-Line "   ok   empty decision queue at $queueTarget"
+        }
+
+        if ((Invoke-Git -GitArgs @('ls-tree', '--name-only', $MainBranch, "$receiptsTarget/")).Out.Count -gt 0) {
+            Write-Line "   skip $receiptsTarget already holds files on $MainBranch"
+        } else {
+            $keep = Join-Path -Path (Join-Path -Path $armAbs -ChildPath $receiptsTarget) -ChildPath '.gitkeep'
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $keep)
+            [System.IO.File]::WriteAllText($keep, '')
+            Write-Line "   ok   receipts directory $receiptsTarget"
+        }
+
+        $ignorePath = Join-Path -Path $armAbs -ChildPath '.gitignore'
+        $ignoreText = if (Test-Path -LiteralPath $ignorePath) { [System.IO.File]::ReadAllText($ignorePath) } else { '' }
+        $present = @($ignoreText -split "`r?`n" | ForEach-Object { $_.Trim() })
+        $missing = @(@($manifest.gitignore) | Where-Object { $present -notcontains $_ })
+        if ($missing.Count -gt 0) {
+            if ($ignoreText.Length -gt 0 -and -not $ignoreText.EndsWith("`n")) { $ignoreText += "`n" }
+            [System.IO.File]::WriteAllText($ignorePath, $ignoreText + (($missing -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+            Write-Line "   ok   .gitignore gains $($missing -join ' ')"
+        }
+
+        $null = Invoke-Git -GitArgs @('-C', $armAbs, 'add', '-A')
+        if ((Invoke-Git -GitArgs @('-C', $armAbs, 'diff', '--cached', '--quiet') -AllowFailure).Code -eq 0) {
+            Write-Line "   note nothing to add; $ArmBranch equals $MainBranch"
+        } else {
+            $null = Invoke-Git -GitArgs @('-C', $armAbs, '-c', "user.name=$PmGitName", '-c', "user.email=$PmGitEmail", 'commit', '-q', '-m', "ops: arm the governed agent loop for $ProjectName")
+            Write-Line "   ok   committed on $ArmBranch as $PmGitName"
+        }
+    } finally {
+        $null = Invoke-Git -GitArgs @('worktree', 'remove', '--force', $armAbs) -AllowFailure
+    }
+}
+
+Write-Line ''
+Write-Line "Arming branch $ArmBranch is not merged. Review it and merge through your own gate before the first tick."
+Write-Line 'Next: create the scheduled tasks from the table in step 4 of the setup skill.'
 exit 0
