@@ -25,6 +25,10 @@
       "pattern": "^[0-9a-f]{12}$",
       "description": "The first twelve hex characters of bound_tree_hash. Also the receipt's filename stem, so two receipts for the same tree collide by design and the later one overwrites the earlier at the same path, with both remaining in history."
     },
+    "packet": {
+      "type": ["string", "null"],
+      "description": "The packet whose tip was gated, e.g. PKT-012, so the receipt and the review beside it in the receipts directory pair by name (GAL-D39). Null for a gate run outside a packet, such as an attended run on the integration branch."
+    },
     "timestamp_utc": {
       "type": "string",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
@@ -126,6 +130,7 @@
     {
       "schema": "gal-gate-receipt-v2",
       "receipt_id": "239e6e26b70f",
+      "packet": "PKT-008",
       "timestamp_utc": "2026-10-20T20:38:51Z",
       "head_commit_at_gen": "638a21a0f2c7d1e4b9a35c8d7e6f1a2b3c4d5e6f",
       "git_head_at_start": "638a21a0f2c7d1e4b9a35c8d7e6f1a2b3c4d5e6f",

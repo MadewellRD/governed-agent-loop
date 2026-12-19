@@ -1015,6 +1015,95 @@ Reasoning:   The design requirement in GAL-D33 is strengthened by the
 
 ---
 
+### GAL-D39: The review and the agent's receipt live in the receipts directory
+Date:        2026-12-19
+Decider:     Operator
+Origin:      Kit deep dive 2026-12-18, finding F-P1. Protocol step 4 wrote the
+             review to `<loop home>/receipts/` on the packet branch, outside the
+             binding rule's exclusion, between the gate and the merge, so the
+             tree that merged was not the tree the receipt bound. The packet
+             template placed the agent's own receipt outside the exclusion the
+             same way (finding F-S6).
+Question:    Where do the supervisor's review and the agent's receipt live?
+Options:     (a) Keep them under the loop home and re-gate after writing them.
+             (b) Move them into the receipts directory, the binding rule's only
+                 exclusion, and commit the review with the gate receipt in one
+                 commit that touches the receipts directory and nothing else.
+             (c) Keep the review off the branch, in the cursor or the report.
+Disposition: (b). The review is written to `<receipts dir>/<packet>.review.md`
+             and committed at step 6a together with the gate receipt; the
+             agent's own receipt is written to the receipts directory too. This
+             amends the location half of GAL-D21. Its order of work commit, then
+             gate, then receipt commit stands.
+Reasoning:   The binding rule excludes exactly one directory so that evidence
+             can be committed without changing what it binds (GAL-D04,
+             GAL-D24). Any evidence file written anywhere else on the branch
+             after the gate unbinds the receipt silently, which is the failure
+             METHOD section 7.2 records on three consecutive reference packets.
+             (a) costs a second full gate per packet and adds no evidence. (c)
+             drops the review from the history the merge carries.
+
+---
+
+### GAL-D40: Loop state transitions are total
+Date:        2026-12-19
+Decider:     Operator
+Origin:      Kit deep dive 2026-12-18, findings F-P2, F-P3 and F-P8. Step 3a
+             harvested only from `dispatched`, so an `indeterminate` job was
+             never re-polled and step 8a would dispatch past it. Nothing wrote
+             `hold-pending`, and nothing resumed a merge once a hold lifted.
+             Step 2 released the lock without writing the cursor first. GAL-D29
+             was in the ledger and absent from the protocol.
+Question:    Must every loop state have a defined entry and exit, and must every
+             exit write the cursor before the lock is released?
+Options:     (a) Leave the gaps to the supervisor's judgement in each tick.
+             (b) Make the state machine total: a state table in the protocol
+                 naming each state's entry and exit steps; `indeterminate`
+                 re-polled every tick and left only on a terminal status,
+                 dead-by-boot, or an operator resolution recorded in the ledger;
+                 `hold-pending` written at a held tick's stop point and resumed
+                 at 6a once the hold lifts, re-gated first if main or the tip
+                 moved; and every exit path through 9a then 9b.
+Disposition: (b). `dispatched`, `indeterminate` and `hold-pending` all block
+             dispatch at 8a. A setup failure while a packet is in the loop keeps
+             that packet's state rather than overwriting it. A state with no
+             exit in the protocol's table is a defect of the protocol.
+Reasoning:   A state without an exit is a place the loop can enter and never
+             leave. The `indeterminate` gap reintroduced two agents on one
+             packet, the failure GAL-D10 exists to prevent. The early release
+             at step 2 left a `lock_history` entry open, which a later tick
+             reads as a crashed owner and steals against (GAL-D16). Judgement
+             in an unattended run is what GAL-D09 and GAL-D14 already declined
+             to rely on.
+
+---
+
+### GAL-D41: The cursor commit subject is a grammar
+Date:        2026-12-19
+Decider:     Operator
+Origin:      Kit deep dive 2026-12-18, finding F-S8. The status snapshot found
+             merges, quiet streaks and carriages by matching reference-specific
+             words in commit subjects that the protocol never specified, so a
+             fresh adopter's page showed zero merges.
+Question:    How does the status plane learn what each tick did?
+Options:     (a) Keep matching free-text subjects.
+             (b) Read only the cursor's current fields and ignore its history.
+             (c) Fix a subject grammar for every commit a tick makes on the
+                 cursor branch, and have the snapshot parse it.
+Disposition: (c). Step 9a commits with `cursor: tick <tick-id> <class>`, where
+             class is the first that applies of `lost-lock`, `setup-pending`,
+             `merged`, `dispatched`, `held`, `parked`, `quiet`. The lock commit
+             at step 1c uses `cursor: tick <tick-id> acquired`. The status
+             snapshot reads these subjects and nothing else in the cursor
+             branch's log.
+Reasoning:   The cursor branch's history is the only record of every tick. (c)
+             makes it machine-readable without coupling the page to one
+             project's wording. (b) loses the history: a streak of quiet ticks
+             or a run of merges is not visible in one cursor write. A
+             first-applicable rule makes the class unique per commit.
+
+---
+
 ## Adopting this ledger
 
 Copy this file to `docs/DECISIONS.md` in the target repository. Keep the format
