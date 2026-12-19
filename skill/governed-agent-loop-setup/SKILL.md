@@ -273,15 +273,20 @@ the supervisor by hand.
 
 ## Step 5: the first packet
 
-Write `<loop home>/packets/PKT-001.md` from the resolved template with the
-user, on a branch cut from main, and merge it to main through the gate (or
-have the user do it; the packet is a product-tree artifact and follows the
-product's own merge discipline). The first packet should be small: one crate
-or module, acceptance criteria provable by the gate, no new exclusive
-resources. Its purpose is to prove the loop, not to deliver a feature.
+The supervisor writes every packet after the first, at step 8b of the protocol.
+The first is written here, in this attended session, by the user and you
+together. Write `<loop home>/packets/PKT-001.md` from the resolved template on a
+branch cut from main, and merge it to main through the gate (or have the user
+do it; the packet is a product-tree artifact and follows the product's own
+merge discipline). The first packet should be small: one crate or module,
+acceptance criteria provable by the gate, no new exclusive resources. Its
+purpose is to prove the loop, not to deliver a feature.
 
-Do not write the packet into the cursor. The tick discovers packets by reading
-`<loop home>/packets/` on main.
+Then queue it. In the cursor worktree, make `PKT-001` the first `queued` entry
+of `<loop home>/loop-state.json` and commit it on the cursor branch; this is an
+attended write. The first tick that finds it queued reads the packet from main,
+runs the step 8b checks on it, cuts its branch and dispatches it. The cursor
+holds only the id; the packet's text lives on main.
 
 ## Step 6: verification
 

@@ -387,10 +387,14 @@ probe at the start of every tick and cleared if the probe contradicts it. Only
 when the probe is empty and nothing is dispatchable, go to step 9 and write the
 determination fresh.
 
-8b. Write the next packet from `{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md` into
-`{{SP:1:LOOP_HOME}}/packets/<id>.md`. Cut the branch from `{{SP:1:MAIN}}`. Create
-`.worktrees/agent-<id>` on it. Commit the bookkeeping from step 7 plus the packet
-file as the first commit on the branch, authored as `{{PM_IDENTITY}}`.
+8b. Take the first dispatchable `queued` entry. If
+`{{SP:1:LOOP_HOME}}/packets/<id>.md` already exists on `{{SP:1:MAIN}}`, an
+attended session wrote it: use it as written. Otherwise write it from
+`{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md` into `{{SP:1:LOOP_HOME}}/packets/<id>.md`.
+Cut the branch from `{{SP:1:MAIN}}`. Create `.worktrees/agent-<id>` on it. Commit
+the bookkeeping from step 7, plus the packet file when this step wrote it, as the
+first commit on the branch, authored as `{{PM_IDENTITY}}`. When there is nothing
+to commit, the branch starts at `{{SP:1:MAIN}}`.
 
 The packet file is checked before the branch is cut, and the branch is cut only
 if the packet passes all four checks. A packet that fails one is not cut; the

@@ -144,7 +144,7 @@ and end. Do not end with a question. Do not improvise around it.
 - Read `CLAUDE.md` (or the project's agent ground-rules file) first.
 - Scratch files may live untracked inside the worktree. Delete them before the
   gate-of-record run. Never commit them.
-- Do not push. The supervisor merges; the operator pushes.
+- Do not push. The supervisor merges and publishes (GAL-D18).
 - Your final message is a report, not a conversation. State what you did, what
   you did not do and why, every deviation from this packet with its reason, and
   the receipt id.
@@ -153,11 +153,14 @@ and end. Do not end with a question. Do not improvise around it.
 
 ## Receipt
 
-On completion, `{{SP:1:LOOP_HOME}}/receipts/PKT-{{NNN}}.json` with: status
-(`complete` or `halted`), the halt condition if any, each acceptance criterion with
-its outcome and evidence, the negative-control outcomes, the gate receipt id, any
-deviation from the packet with reason, and anything you found that was out of
-scope and left alone.
+On completion, `{{SP:3:RECEIPTS_DIR}}/PKT-{{NNN}}.agent.json`, committed as its
+own commit after the code commit, with: status (`complete` or `halted`), the
+halt condition if any, each acceptance criterion with its outcome and evidence,
+the negative-control outcomes, the gate receipt id, any deviation from the
+packet with reason, and anything you found that was out of scope and left alone.
+
+The receipts directory is the binding rule's only exclusion, so committing this
+receipt does not change the tree the gate bound (GAL-D39). Write it nowhere else.
 
 ---
 

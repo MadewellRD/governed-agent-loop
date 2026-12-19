@@ -65,7 +65,8 @@ One string. Resolve the placeholders.
 > `{{AGENT_RULES_FILE}}` first for ground rules. Run every command in the
 > foreground: never launch a background task, a monitor, or a scheduled wakeup,
 > so that your final result and your process exit coincide.
->> Commit every green micro-step as you go. A previous agent run on this loop
+>
+> Commit every green micro-step as you go. A previous agent run on this loop
 > died before it could report, and its commits were the only evidence that
 > survived. Work that is not committed does not exist.
 >
@@ -76,7 +77,8 @@ One string. Resolve the placeholders.
 > harvest.
 >
 > Do not push. Do not merge. Do not modify the supervisor's files under
-> `{{SP:1:LOOP_HOME}}` except the receipt the packet asks for. Your final message
+> `{{SP:1:LOOP_HOME}}`. Write the receipt the packet asks for in
+> `{{SP:3:RECEIPTS_DIR}}` and nowhere else. Your final message
 > is a report: what you did, what you did not do and why, every deviation from
 > the packet with its reason, and the receipt id.
 
@@ -121,8 +123,8 @@ allowed to exist.
 
 When the job reaches terminal status, the supervisor expects to find on the
 branch: one or more commits, a receipt at
-`{{SP:1:LOOP_HOME}}/receipts/PKT-{{NNN}}.json` as its own commit after the code,
-and optionally a gate receipt in `{{SP:3:RECEIPTS_DIR}}`. The supervisor will
+`{{SP:3:RECEIPTS_DIR}}/PKT-{{NNN}}.agent.json` as its own commit after the code,
+and optionally a gate receipt in `{{SP:3:RECEIPTS_DIR}}` (GAL-D39). The supervisor will
 re-gate the delivered tip regardless of whether the agent's receipt binds it. An
 agent run that ends with no commits and no receipt is harvested as a halt without
 a receipt, which is a packet-template defect to fix, not an agent failure to
