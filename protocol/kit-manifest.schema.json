@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MadewellRD/governed-agent-loop/protocol/kit-manifest.schema.json",
+  "title": "Governed Agent Loop kit manifest",
+  "description": "The kit's one path table. Each entry classifies kit files (a path, or a glob for files that are not copied) or declares a file setup generates in the target. A target path is either plain repo-relative segments or begins with exactly one swap-point token of the form SP:n:NAME in double braces; anything else, including prose such as '<loop home>' or a token without its swap-point number, is outside the grammar and fails.",
+  "type": "object",
+  "required": ["schema", "entries", "gitignore"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "gal-kit-manifest-v1" },
+    "description": { "type": "string" },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/entry" }
+    },
+    "gitignore": {
+      "type": "array",
+      "description": "Lines setup adds to the target's .gitignore.",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]+/$" }
+    }
+  },
+  "$defs": {
+    "target": {
+      "type": "string",
+      "pattern": "^(\\{\\{SP:[0-9]+:[A-Z][A-Z_]*\\}\\}|(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+)(/(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+)*$"
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kit", "target", "branch", "kind"],
+      "properties": {
+        "kit": {
+          "type": ["string", "null"],
+          "description": "Repo-relative kit path, or a glob over kit paths for an entry that is not copied. Null for a file setup generates.",
+          "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._*-]+)*$"
+        },
+        "target": {
+          "oneOf": [ { "type": "null" }, { "$ref": "#/$defs/target" } ]
+        },
+        "branch": {
+          "description": "Where the target lives in the target repository: the integration branch, or the cursor branch only. Null when nothing is copied.",
+          "enum": ["main", "cursor", null]
+        },
+        "kind": {
+          "enum": ["instruction", "schema", "script", "page", "ledger", "queue", "plan", "cursor", "receipts", "prompt", "doc", "skill", "kit-only"]
+        },
+        "note": { "type": "string" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kit": { "type": "null" } } },
+          "then": { "properties": { "target": { "type": "string" }, "branch": { "enum": ["main", "cursor"] } } }
+        },
+        {
+          "if": { "properties": { "target": { "type": "null" } } },
+          "then": { "required": ["note"], "properties": { "kit": { "type": "string" }, "branch": { "const": null } } }
+        },
+        {
+          "if": { "properties": { "target": { "type": "string" } } },
+          "then": { "properties": { "kit": { "pattern": "^[^*]+$" }, "branch": { "enum": ["main", "cursor"] } } }
+        },
+        {
+          "if": { "properties": { "branch": { "const": "cursor" } } },
+          "then": { "properties": { "kind": { "const": "cursor" } } }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "schema": "gal-kit-manifest-v1",
+      "entries": [
+        { "kit": "protocol/pm-tick.md", "target": "{{SP:1:LOOP_HOME}}/pm-tick.md", "branch": "main", "kind": "instruction" },
+        { "kit": null, "target": "{{SP:1:LOOP_HOME}}/loop-state.json", "branch": "cursor", "kind": "cursor" },
+        { "kit": "prompts/*.prompt.md", "target": null, "branch": null, "kind": "prompt", "note": "Each becomes a scheduled-task prompt." }
+      ],
+      "gitignore": [".worktrees/"]
+    }
+  ]
+}
