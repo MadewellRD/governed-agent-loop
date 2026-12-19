@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "gal-plan-v1",
+  "$id": "https://github.com/MadewellRD/governed-agent-loop/protocol/plan.schema.json",
   "title": "{{PROJECT_NAME}} plan of record",
   "description": "The countable form of the plan. Seeded from {{SP:9:REGISTRY_FILE}} and {{BUILD_STATE_FILE}}; maintained under the gate. Ticks move a unit's status at dispatch and merge; units are added, re-scoped or cut only in an attended session (D33). Conflicts between sources are recorded, never silently resolved.",
   "type": "object",
@@ -8,7 +8,7 @@
   "properties": {
     "schema": { "const": "gal-plan-v1" },
     "generated_at": { "type": "string" },
-    "generated_from": { "type": "object", "required": ["main", "tracker_json_blob", "status_md_blob"] },
+    "generated_from": { "type": "object", "required": ["main"], "additionalProperties": { "type": ["string", "null"] }, "description": "The main sha the plan was seeded from, plus one blob sha per seeding source, keyed by a name the page shows as written." },
     "plan_of_record": {
       "type": "object",
       "required": ["name", "started", "original_end", "rule", "phases"],
@@ -38,7 +38,7 @@
           "title": { "type": "string" },
           "lane": { "type": "string" },
           "phase": { "type": ["string", "null"], "description": "Membership in the plan of record; null means outside the dated plan." },
-          "status": { "enum": ["planned", "queued", "in_flight", "in_progress", "done", "blocked", "parked", "cut"] },
+          "status": { "enum": ["planned", "queued", "in_flight", "done", "blocked", "parked", "cut"] },
           "source": { "type": "string" },
           "size_packets": { "type": ["number", "null"], "description": "Estimated packets to complete; null until estimated. The snapshot uses assumptions.packets_per_unit_default when null." },
           "evidence": { "type": ["object", "null"], "properties": { "merged_sha": { "type": "string" }, "receipt": { "type": "string" }, "packets": { "type": "array", "items": { "type": "string" } } } },

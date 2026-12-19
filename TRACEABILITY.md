@@ -49,7 +49,7 @@ A new ledger entry lands with its row in the same change.
 | GAL-D27 | `prompts/digest.prompt.md` | every four hours once a standing delegation exists | operative |  |
 | GAL-D28 | `protocol/pm-tick.md` | A conflict parks | operative |  |
 | GAL-D29 | `protocol/pm-tick.md` | Dead by boot | operative |  |
-| GAL-D30 | none | none | advisory | No operative artifact cites it yet. It lands in the status plane's snapshot and validator, which then take this row. |
+| GAL-D30 | `scripts/status-validate.template.ps1` | a value that cannot be recomputed is labelled with the date it was asserted | operative |  |
 | GAL-D31 | `prompts/watchdog-cloud.prompt.md` | watch the component that runs hourly | operative |  |
 | GAL-D32 | `protocol/pm-tick.md` | The carriage probe comes before any empty or blocked determination | operative |  |
 | GAL-D33 | `prompts/gatekeeper.prompt.md` | execution substrate can be reached from the cloud | operative |  |
