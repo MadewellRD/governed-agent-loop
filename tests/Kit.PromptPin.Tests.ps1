@@ -68,6 +68,12 @@ BeforeAll {
   $pinnedPath = Join-Path $fx.Repo 'ops/pm/prompts/tick.prompt.md'
 }
 
+# Git writes its objects read-only, and the file-level TestDrive teardown does
+# not clear that on Windows, so clear it here.
+AfterAll {
+  Get-ChildItem -LiteralPath $TestDrive -Recurse -Force -File | ForEach-Object { $_.Attributes = 'Normal' }
+}
+
 Describe 'prompt-pin -Pin' {
 
   It 'writes the pinned prompt ending in its pin line, and the pins entry, with an independently computed SHA-256' {
