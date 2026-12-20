@@ -9,6 +9,8 @@
   schema closes the snapshot's top level, so no field reaches the page without a
   computing source, and a value that cannot be recomputed is labelled with the date it
   was asserted: every invariant must carry a parseable `asserted` date or the run fails.
+  GAL-D44: a unit reported done carries the receipt that closed it, unless the plan
+  itself was seeded with it done, and a cut unit is never reported as anything else.
 #>
 [CmdletBinding()]
 param(
@@ -59,6 +61,12 @@ foreach ($group in @(@{ kind = 'phase'; items = $s.phases }, @{ kind = 'lane'; i
         if ($null -eq $p) { continue }
         $sum = $p.done + $p.in_flight + $p.planned + $p.blocked + $p.parked + $p.cut
         if ($p.total -ne $sum) { $fail += "$($group.kind) $($p.name): counts do not sum to total ($sum of $($p.total))" }
+        # GAL-D44: progress is derived from receipts, so a done unit shows the receipt that closed it.
+        foreach ($u in @($p.units)) {
+            if ($null -eq $u) { continue }
+            if ($u.status -eq 'done' -and $u.plan_status -ne 'done' -and -not ($u.evidence -and $u.evidence.closed -eq $true)) { $fail += "unit $($u.id): done with no closing receipt and no seeded done status (GAL-D44)" }
+            if ($u.plan_status -eq 'cut' -and $u.status -ne 'cut') { $fail += "unit $($u.id): cut in the plan but reported $($u.status)" }
+        }
     }
 }
 foreach ($m in @($s.merges)) {

@@ -1243,6 +1243,38 @@ Reasoning:   Fail open is the gatekeeper's governing rule (GAL-D31), and a lock
              owner's lock in place until the backstop runs, which after the
              cutover is hours.
 
+### GAL-D44: Plan unit status is derived from receipts; no tick writes the plan
+Date:        2026-12-20
+Decider:     Operator (decision card, 2026-12-20)
+Origin:      Kit deep dive 2026-12-18, finding F-P4, carried as the named gap at
+             the fix plan's G4. The plan schema said ticks move a unit's status
+             at dispatch and merge, which GAL-D17 implies, but pm-tick had no
+             step that did it, and the only way to do it is a commit to main.
+Question:    How does a plan unit's status move at dispatch and merge?
+Options:     (a) Derive it. The packet names its plan unit and whether it
+                 closes it; the supervisor's gate receipt and the cursor carry
+                 both; the status snapshot overlays the plan's status from that
+                 evidence. The plan file is never written at dispatch or merge.
+             (b) A gated status change. Each move rides its own small branch
+                 through the gate. Auditable, but one extra branch per move.
+             (c) An ungated commit. pm-tick writes the status to main directly,
+                 which breaks the rule that main changes only through the gate.
+Disposition: (a). A gate receipt that merged a packet naming a unit with
+             closes_unit true makes the unit done. A merged receipt that names
+             it without closing it, or the cursor's current_unit while a packet
+             is in flight, makes it in_flight. A cut unit stays cut. The plan's
+             stored status is what an attended session set, and the snapshot
+             reports it beside the derived one. GAL-D17's plan stays the source
+             of what is owed, under the gate; this entry changes only how
+             progress against it is counted.
+Reasoning:   The receipt is already the evidence of record for a merge (GAL-D04,
+             GAL-D39), and the cursor already names what is in flight, so
+             derivation adds no second record that can drift from them. It keeps
+             main gate-only with no new commit path, and the numbers still trace
+             to a sha, which is what GAL-D17 asks of every figure. (b) doubles the
+             merge traffic for bookkeeping. (c) breaks a hard invariant to save
+             a lookup.
+
 ---
 
 ## Adopting this ledger

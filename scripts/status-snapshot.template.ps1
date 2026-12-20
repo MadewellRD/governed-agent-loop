@@ -16,6 +16,10 @@
     {{SP:8:LEDGER_PATH}} and {{SP:8:DEC_QUEUE_PATH}}, on main
 
   Merges come from supervisor gate receipts on main, never from commit subjects.
+  A plan unit's status is derived, never read as progress from plan.json alone
+  (GAL-D44): done once a merge's receipt names the unit with closes_unit true,
+  in_flight once a merge names it without closing it or the cursor's
+  current_unit names it while a packet is out. A cut unit stays cut.
   The empty-tick streak comes from cursor-branch subjects under the GAL-D41
   grammar, and from nothing else in that log.
 
@@ -163,6 +167,45 @@ foreach ($pkt in @($agentReceipts.Keys | Sort-Object)) {
 $carriages = @($supervisorPassed | Where-Object { -not $_.r.packet } | Sort-Object at | ForEach-Object {
     [ordered]@{ merged_at = (Z $_.at); merged_sha = $_.sha; pm_receipt = $_.r.receipt_id }
 })
+# ---------------- unit status, derived (GAL-D44) ----------------
+# No tick writes plan.json. The plan's stored status is the attended one; the
+# receipts that merged a unit's packets and the packet in flight overlay it.
+$unitEvidence = @{}
+foreach ($pkt in @($byPacket.Keys)) {
+    $e = $byPacket[$pkt]
+    $uid = [string]$e.r.unit
+    if (-not $uid) { continue }
+    if (-not $unitEvidence.ContainsKey($uid)) {
+        $unitEvidence[$uid] = [pscustomobject]@{ packets = @(); receipts = @(); merged_sha = $null; at = [DateTime]::MinValue; closed = $false }
+    }
+    $ev = $unitEvidence[$uid]
+    $ev.packets += $pkt
+    $ev.receipts += [string]$e.r.receipt_id
+    if ($e.at -ge $ev.at) { $ev.at = $e.at; $ev.merged_sha = $e.sha }
+    if ($e.r.closes_unit -eq $true) { $ev.closed = $true }
+}
+$liveUnit = $null
+if ($cursor.state -in @('dispatched', 'indeterminate', 'hold-pending') -and $cursor.current_unit) { $liveUnit = [string]$cursor.current_unit }
+$planUnitIds = @{}
+foreach ($u in @($plan.units)) {
+    if ($null -eq $u) { continue }
+    $id = [string]$u.id
+    $planUnitIds[$id] = $true
+    $stored = [string]$u.status
+    $ev = $unitEvidence[$id]
+    $derived = $stored
+    if ($stored -ne 'cut') {
+        if ($ev -and $ev.closed) { $derived = 'done' }
+        elseif ($stored -ne 'done' -and ($ev -or $liveUnit -eq $id)) { $derived = 'in_flight' }
+    }
+    $evidence = $null
+    if ($ev) { $evidence = [ordered]@{ packets = @($ev.packets); receipts = @($ev.receipts); merged_sha = $ev.merged_sha; closed = $ev.closed } }
+    $u | Add-Member -NotePropertyName plan_status -NotePropertyValue $stored -Force
+    $u | Add-Member -NotePropertyName derived_evidence -NotePropertyValue $evidence -Force
+    $u.status = $derived
+}
+$unknownUnits = @(@($unitEvidence.Keys) + @($(if ($liveUnit) { $liveUnit })) | Where-Object { $_ -and -not $planUnitIds.ContainsKey($_) } | Sort-Object -Unique)
+
 $turnarounds = @($merges | Where-Object { $null -ne $_.turnaround_minutes } | ForEach-Object { $_.turnaround_minutes })
 $meanTurnaround = $(if ($turnarounds.Count) { [Math]::Round(($turnarounds | Measure-Object -Average).Average) } else { $null })
 
@@ -221,7 +264,7 @@ function Roll([string] $Key) {
             parked = (Measure-Status $u @('parked'))
             cut = (Measure-Status $u @('cut'))
             pct_done = [Math]::Round(100.0 * (Measure-Status $u @('done')) / $u.Count)
-            units = @($u | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; status = $_.status; conflict = $_.conflict } })
+            units = @($u | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; status = $_.status; plan_status = $_.plan_status; evidence = $_.derived_evidence; conflict = $_.conflict } })
         }
     }
     return ,$out
@@ -284,6 +327,7 @@ if ($openDecisions.Count) {
     $risks += [ordered]@{ id = 'decisions'; level = 'medium'; text = "$($openDecisions.Count) open operator decisions" + $(if ($oldest) { ", oldest $($oldest.age_days) days" } else { '' }) }
 }
 if ($latestReceipt -and $latestReceipt.audit_advisory_passed -eq $false) { $risks += [ordered]@{ id = 'advisory'; level = 'low'; text = 'latest gate receipt reports an advisory audit failure' } }
+if ($unknownUnits.Count) { $risks += [ordered]@{ id = 'unit-unknown'; level = 'medium'; text = "receipts or the cursor name plan units the plan does not hold ($($unknownUnits -join ', ')); their progress is not counted" } }
 $conflicts = @($plan.units | Where-Object { $_.conflict })
 if ($conflicts.Count) { $risks += [ordered]@{ id = 'plan-conflict'; level = 'low'; text = "$($conflicts.Count) plan units whose sources disagree ($(($conflicts | ForEach-Object { $_.id }) -join ', '))" } }
 

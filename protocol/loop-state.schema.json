@@ -14,6 +14,7 @@
       "enum": ["idle", "idle-blocked", "dispatched", "indeterminate", "hold-pending", "setup-pending"]
     },
     "current_packet": { "type": ["string", "null"], "description": "Packet id in flight, e.g. PKT-012. Null when idle." },
+    "current_unit": { "type": ["string", "null"], "description": "The plan unit the packet in flight serves, from its Plan unit line; written at 8f beside current_packet and cleared with it. The status snapshot reads it to show the unit in flight (GAL-D44). Null when idle or when the packet serves no unit." },
     "job_id": { "type": ["string", "null"], "description": "The execution substrate's job identifier. The only handle used for liveness; never a pid. Null whenever no job is in flight: a run that ends with nothing in flight clears it in the same write that records its result (GAL-D34), because the gatekeeper fires on a non-null value." },
     "last_job_id": { "type": ["string", "null"], "description": "The most recent job id after it was harvested or declared dead, preserved with provenance when job_id is cleared." },
     "branch": { "type": ["string", "null"] },

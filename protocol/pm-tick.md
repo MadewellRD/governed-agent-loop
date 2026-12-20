@@ -140,8 +140,8 @@ looking at a crashed owner, and 1b applies.
 1d. Read `merge_hold`. If active, note it: you will run everything through step 5
 and stop before step 6. At that stop point, if the verdict is accept (or accept
 with non-blocking changes) and the gate is green on the exact tip, write
-`state: hold-pending`, keeping `current_packet`, `branch` and `worktree`, and
-record the gated tip and its receipt id in `last_tick_result`. The review and the
+`state: hold-pending`, keeping `current_packet`, `current_unit`, `branch` and
+`worktree`, and record the gated tip and its receipt id in `last_tick_result`. The review and the
 gate receipt stay uncommitted in the agent worktree's `{{SP:3:RECEIPTS_DIR}}`
 until 6a. Then go to step 9 (GAL-D40). If the verdict is reject, 5f has already
 parked the packet and the hold changes nothing.
@@ -272,8 +272,12 @@ This happened on three consecutive reference packets. Either way, proceed to 5c;
 agent's receipt is corroboration at best. A null or mismatched binding in the
 agent's receipt is flagged in the report, and is not a reject on its own (GAL-D21).
 
-5c. Run `{{SP:2:GATE_CMD}}` in the verify worktree via `{{SP:4:EXEC_START}}`. It
-is long; poll with small log reads rather than waiting synchronously. The gate must
+5c. Run `{{SP:2:GATE_CMD}}` in the verify worktree via `{{SP:4:EXEC_START}}`,
+with `GAL_ROLE=supervisor`, `GAL_PACKET` set to the packet id, and, when the
+packet's **Plan unit** line names a unit, `GAL_UNIT` set to it and
+`GAL_UNIT_CLOSES` set to `true` or `false` from its **Closes unit** line, so the
+receipt carries the evidence the status plane derives unit status from
+(GAL-D44). It is long; poll with small log reads rather than waiting synchronously. The gate must
 confirm its preconditions are set (`{{SP:7:EXCLUSIVE_RESOURCES}}` reachable) and
 fail closed if not. A step that cannot run fails the gate (GAL-D20); a skip counts
 only where a ratified decision made that step conditional and the receipt names
@@ -361,6 +365,14 @@ bookkeeping before the agent is dispatched, so they merge under that branch's ga
 
 Never append to a branch whose gate receipt already binds its tree.
 
+**Plan unit status is never carried (GAL-D44).** No tick writes
+`{{SP:1:LOOP_HOME}}/plan.json`, at dispatch, at merge or in this carry. A unit's
+progress is the gate receipt that merged its packet, which names the unit and
+whether the packet closes it, and the cursor's `current_unit` while a packet is
+in flight. The status snapshot derives `in_flight` and `done` from those, so
+main changes only through the gate. Adding, re-scoping or cutting a unit stays
+an attended-session change to the plan file.
+
 ---
 
 ## Step 8: Provision and dispatch
@@ -439,9 +451,10 @@ resolves; it never appears in arguments or logs.
 8e. **Re-read the cursor immediately before the dispatch call.** Abort if lock
 ownership or `merge_hold` changed.
 
-8f. Write to the cursor: `state: dispatched`, `current_packet`, `job_id`,
-`branch`, `worktree`, `branch_tip_at_dispatch`, `dispatched_at` (host clock),
-`attempt`.
+8f. Write to the cursor: `state: dispatched`, `current_packet`, `current_unit`
+(from the packet's **Plan unit** line, null for none), `job_id`, `branch`,
+`worktree`, `branch_tip_at_dispatch`, `dispatched_at` (host clock), `attempt`.
+Whenever a later write clears `current_packet`, it clears `current_unit` too.
 
 ---
 

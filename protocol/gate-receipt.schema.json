@@ -29,6 +29,15 @@
       "type": ["string", "null"],
       "description": "The packet whose tip was gated, e.g. PKT-012, so the receipt and the review beside it in the receipts directory pair by name (GAL-D39). Null for a gate run outside a packet, such as an attended run on the integration branch."
     },
+    "unit": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Z][A-Za-z0-9-]*$",
+      "description": "The plan unit the packet serves, from the packet's Plan unit line, so the status snapshot derives unit status from receipts and no tick writes the plan (GAL-D44). Null when the packet serves no unit or the run is outside a packet."
+    },
+    "closes_unit": {
+      "type": ["boolean", "null"],
+      "description": "True when this packet completes its unit, from the packet's Closes unit line. Null exactly when unit is null (GAL-D44)."
+    },
     "timestamp_utc": {
       "type": "string",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",

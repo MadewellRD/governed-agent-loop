@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/MadewellRD/governed-agent-loop/protocol/plan.schema.json",
   "title": "{{PROJECT_NAME}} plan of record",
-  "description": "The countable form of the plan. Seeded from {{SP:9:REGISTRY_FILE}} and {{BUILD_STATE_FILE}}; maintained under the gate. Ticks move a unit's status at dispatch and merge; units are added, re-scoped or cut only in an attended session (ref:D33). Conflicts between sources are recorded, never silently resolved.",
+  "description": "The countable form of the plan. Seeded from {{SP:9:REGISTRY_FILE}} and {{BUILD_STATE_FILE}}; maintained under the gate. No tick writes this file: in_flight and done are derived by the status snapshot from supervisor gate receipts on main and the cursor, never written at dispatch or merge (GAL-D44). Units are added, re-scoped or cut only in an attended session (ref:D33). Conflicts between sources are recorded, never silently resolved.",
   "type": "object",
   "required": ["schema", "generated_at", "generated_from", "plan_of_record", "assumptions", "lanes", "units", "invariants"],
   "properties": {
@@ -38,7 +38,7 @@
           "title": { "type": "string" },
           "lane": { "type": "string" },
           "phase": { "type": ["string", "null"], "description": "Membership in the plan of record; null means outside the dated plan." },
-          "status": { "enum": ["planned", "queued", "in_flight", "done", "blocked", "parked", "cut"] },
+          "status": { "enum": ["planned", "queued", "in_flight", "done", "blocked", "parked", "cut"], "description": "As set in an attended session. The snapshot overlays it from evidence (GAL-D44): done once a merged supervisor receipt names the unit with closes_unit true, in_flight once a merged receipt or the packet in flight names it; cut always stays cut. A stored in_flight or done is a seeding fact, not a tick's write." },
           "source": { "type": "string" },
           "size_packets": { "type": ["number", "null"], "description": "Estimated packets to complete; null until estimated. The snapshot uses assumptions.packets_per_unit_default when null." },
           "evidence": { "type": ["object", "null"], "properties": { "merged_sha": { "type": "string" }, "receipt": { "type": "string" }, "packets": { "type": "array", "items": { "type": "string" } } } },

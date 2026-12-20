@@ -21,6 +21,10 @@
   operator). There is no default: an unset or unknown role fails the gate
   closed, because a supervisor receipt labelled agent is a false record.
   GAL_PACKET names the packet being gated and is written to the receipt.
+  GAL_UNIT names the plan unit that packet serves and GAL_UNIT_CLOSES says,
+  as true or false, whether merging it completes the unit (GAL-D44). Both or
+  neither: a unit without a closes value, a closes value without a unit, or a
+  unit id the plan schema would refuse fails the gate closed.
   GAL_IDENTITY and GAL_JOB_ID are recorded when set.
 
   Binding rule (normative, see protocol/gate-receipt.schema.json $comment):
@@ -210,6 +214,25 @@ $preconditions['receipts_paths_unquoted'] = $quotedReceiptPaths.Count -eq 0
 $galRole = $env:GAL_ROLE
 $preconditions['role_declared'] = @('agent', 'supervisor', 'operator') -ccontains $galRole
 
+# The plan unit the packet serves (GAL-D44). The status snapshot derives a unit's
+# status from these two fields, so a malformed declaration is refused here rather
+# than miscounted there.
+$galUnit = $env:GAL_UNIT
+$galUnitCloses = $env:GAL_UNIT_CLOSES
+$unitField = $null
+$closesUnitField = $null
+if ([string]::IsNullOrEmpty($galUnit)) {
+    $preconditions['unit_declared_well'] = [string]::IsNullOrEmpty($galUnitCloses)
+} else {
+    $unitIdOk = $galUnit -cmatch '^[A-Z][A-Za-z0-9-]*$'
+    $closesOk = @('true', 'false') -ccontains $galUnitCloses
+    $preconditions['unit_declared_well'] = $unitIdOk -and $closesOk
+    if ($unitIdOk -and $closesOk) {
+        $unitField = $galUnit
+        $closesUnitField = ($galUnitCloses -ceq 'true')
+    }
+}
+
 # SWAP 7 begin ------------------------------------------------------------
 # Example: an integration test database.
 $preconditions['test_database_url_set'] = -not [string]::IsNullOrWhiteSpace($env:TEST_DATABASE_URL)
@@ -366,6 +389,8 @@ $receipt = [ordered]@{
     schema               = 'gal-gate-receipt-v2'
     receipt_id           = $receiptId
     packet               = $(if ($env:GAL_PACKET) { $env:GAL_PACKET } else { $null })
+    unit                 = $unitField
+    closes_unit          = $closesUnitField
     timestamp_utc        = (NowZ)
     head_commit_at_gen   = $headAtStart
     git_head_at_start    = $headAtStart
