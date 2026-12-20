@@ -1275,6 +1275,41 @@ Reasoning:   The receipt is already the evidence of record for a merge (GAL-D04,
              merge traffic for bookkeeping. (c) breaks a hard invariant to save
              a lookup.
 
+### GAL-D45: The stored tick prompt is pinned, and the tick refuses a mismatch
+Date:        2026-12-20
+Decider:     Operator (decision card, 2026-12-20)
+Origin:      The protocol says the operator re-signs the supervisor's stored
+             prompt after every amendment, but nothing in the kit signed it or
+             checked it. The prompt had fallen behind pm-tick.md by three
+             changes (P05, P06 and GAL-D44) with nothing to show it, and a tick
+             running a stale prompt restates rules the protocol has since
+             changed.
+Question:    How is "the stored prompt is the one the operator signed" made a
+             checked fact rather than a manual step?
+Options:     (a) Keep it manual: review, paste, read back.
+             (b) Pin it. A script hashes the resolved prompt body with SHA-256
+                 and writes the pinned copy, ending in a PROMPT PIN line, and a
+                 pins file, both onto main under the gate. The installed prompt
+                 is the pinned copy. Every tick runs the script's verify mode
+                 before the mutex and refuses to run when the pin on main and
+                 the pin line of the prompt it was started with differ. The
+                 install reads the stored prompt back and verifies its whole
+                 body against the pin.
+Disposition: (b). A refusing tick takes no lock and writes nothing; its stale
+             last_tick is what the watchdogs report. Only the operator re-pins,
+             and a re-pin rides a branch that merges under the gate like any
+             other record. Until the stored prompt carries the new pin, every
+             tick refuses, which is the point: a protocol amendment cannot run
+             under an old prompt.
+Reasoning:   A manual step that nothing checks decays, and this one already had.
+             The check costs one read-only script call per tick. Its limit is
+             stated, not hidden: a model cannot hash its own prompt, so the tick
+             binds its prompt to main through the pin line, and an edit to the
+             stored body that keeps that line is caught by the install
+             read-back rather than by the tick. That is the same split the gate
+             uses between what it attests itself and what the supervisor
+             recomputes (GAL-D04).
+
 ---
 
 ## Adopting this ledger

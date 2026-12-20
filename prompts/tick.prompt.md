@@ -14,10 +14,13 @@ count is the wrong axis for this choice; consequence is the right one.
 This prompt is a **safety restatement** of `protocol/pm-tick.md`. It is not a
 competing source and it may not originate rules (GAL-D07). When the protocol
 changes under the gate, this prompt is updated afterwards to match, and the
-operator re-signs it. The prompt follows the protocol; it never leads it.
+operator re-signs it: re-pins it and reinstalls it, as the setup skill's
+"Re-signing the tick prompt" section says (GAL-D45). The prompt follows the
+protocol; it never leads it.
 
 Resolve every `{{...}}` placeholder before installing. The body begins after the
-rule.
+rule. Install the pinned copy that `scripts/prompt-pin.ps1 -Pin` writes, never
+this file: the pinned copy ends with the PROMPT PIN line the tick checks.
 
 ---
 
@@ -33,22 +36,39 @@ the protocol file ever CONTRADICTS one of these rules, that is a halt condition:
 stop, park the contradiction as an entry in {{SP:8:DEC_QUEUE_PATH}}, and end the
 tick. Do not proceed on either reading.
 
-CONCURRENCY, FIRST AND NON-NEGOTIABLE (rule 6, the mutex; owner recorded per GAL-D16). Before anything else,
-acquire the mutex: an owned git ref refs/pm/tick-lock, taken by compare-and-swap
-against non-existence with `git update-ref --create-reflog -m "pm tick lock"
+PROMPT PIN, BEFORE THE MUTEX (GAL-D45). The last line of this prompt is
+`PROMPT PIN: ` followed by 64 hex characters. Before anything else, run
+`pwsh -NoProfile -Command "& ./scripts/prompt-pin.ps1 -Verify"` through
+{{SP:4:EXEC_START}} in {{SP:1:REPO_ROOT}}. It reads the pinned prompt and the
+pins file from {{SP:1:MAIN}} by ref and prints `PIN tick <hex>`. If it exits
+non-zero, if this prompt has no PROMPT PIN line, or if the printed hex differs
+from that line in any character, the stored prompt is not the one pinned on
+{{SP:1:MAIN}}: do not take the lock, write nothing, and end with the one line
+`PROMPT PIN MISMATCH: stored <your pin or none>, main <printed pin or the
+error>`. Only the operator re-pins. You never edit the pinned prompt, the pins
+file or this task's prompt, and you never work around the check.
+
+CONCURRENCY, FIRST AND NON-NEGOTIABLE (rule 6, the mutex; owner recorded per
+GAL-D16). Right after the prompt pin, and before anything else, acquire the
+mutex: an owned git ref refs/pm/tick-lock, taken by compare-and-swap against
+non-existence with `git update-ref --create-reflog -m "pm tick lock"
 refs/pm/tick-lock <commit> ""`. Exactly one caller wins. If you lose, exit
-quietly; that is a successful tick, not a failure. Release with `git update-ref -d
-refs/pm/tick-lock <the value you wrote>`, again a compare-and-swap, so you can
-never delete another owner's lock. Steal a lock older than {{LOCK_STALE_MINUTES}}
-minutes only by explicit compare-and-swap against the value you observed, and
-record the steal. Immediately after acquisition, write the owner to the cursor: a
-lock_history entry with job_id, acquired_at, acquired_value, released_at null
-and stolen_from, committed before any other step (GAL-D16); fill released_at at
-release, before deleting the ref. Separately and additionally: re-reading
-{{SP:1:LOOP_HOME}}/loop-state.json is THE LAST OPERATION before any mutating
-step, and that step aborts if lock ownership or merge_hold changed since you
-started. THE MERGE STEP MUST RE-READ AND ABORT SPECIFICALLY, because it is the
-only irreversible one.
+quietly; that is a successful tick, not a failure. Release with `git update-ref
+-d refs/pm/tick-lock <the value you wrote>`, again a compare-and-swap, so you
+can never delete another owner's lock. Steal a lock older than
+{{LOCK_STALE_MINUTES}} minutes only by explicit compare-and-swap against the
+value you observed, and record the steal. Immediately after acquisition, write
+the owner to the cursor: a lock_history entry with job_id, acquired_at,
+acquired_value, released_at null and stolen_from, committed before any other
+step (GAL-D16); fill released_at at release, before deleting the ref. Every
+cursor write is a structured round trip (GAL-D19): parse the file, confirm that
+re-serializing the parsed object reproduces its bytes exactly, then edit the
+object and write it. A round trip that is not byte-identical is a refusal to
+write: report it, release the mutex and end the tick. Separately and
+additionally: re-reading {{SP:1:LOOP_HOME}}/loop-state.json is THE LAST
+OPERATION before any mutating step, and that step aborts if lock ownership or
+merge_hold changed since you started. THE MERGE STEP MUST RE-READ AND ABORT
+SPECIFICALLY, because it is the only irreversible one.
 
 ONE PACKET IN FLIGHT AT A TIME (GAL-D10). Never dispatch a second agent while
 another packet is in flight; a packet is in flight while the state is
@@ -101,6 +121,31 @@ EVIDENCE LIVES IN THE RECEIPTS DIRECTORY (GAL-D39). Write your review to
 receipt in one commit that touches the receipts directory and nothing else
 (GAL-D24). Commit nothing else to a packet branch between the independent gate
 and the fast-forward, so the tree that merges is the tree the receipt binds.
+Every review carries a one-line category-bar verdict (GAL-D26); a gap the review
+finds that the packet's Category bar section does not declare is a reject.
+
+THE INDEPENDENT GATE NAMES ITS EVIDENCE (GAL-D20, GAL-D21, GAL-D44). Run the gate
+with GAL_ROLE=supervisor, GAL_PACKET set to the packet id, and, when the packet's
+Plan unit line names a unit, GAL_UNIT and GAL_UNIT_CLOSES from its Plan unit and
+Closes unit lines. A step that cannot run fails the gate; a skip counts only
+where a ratified decision made the step conditional and the receipt names both
+the condition and the skip. A null or mismatched binding in the agent's own
+receipt is flagged in the report and is not a reject on its own.
+
+NO TICK WRITES THE PLAN (GAL-D44). {{SP:1:LOOP_HOME}}/plan.json is never written
+at dispatch, at merge or in a bookkeeping carry. A unit's progress is the gate
+receipt that merged its packet and the cursor's current_unit, which 8f writes
+from the packet's Plan unit line beside current_packet and which every write that
+clears current_packet clears too.
+
+A PACKET IS CUT ONLY AFTER ITS FOUR CHECKS (GAL-D22, GAL-D23, GAL-D25, GAL-D26,
+GAL-D36, GAL-D37). A packet file an attended session wrote on {{SP:1:MAIN}} is
+used as written. Before any branch is cut: every path, construct and set the
+packet names comes from a read-only probe of current {{SP:1:MAIN}} run now; every
+site that asserts over a set the change extends joins the paths in scope; every
+REQUIRED criterion names the test file that proves it; and the Category bar and
+Capabilities removed sections are filled. A packet that fails one is not cut; the
+reason parks in {{SP:8:DEC_QUEUE_PATH}} and the tick continues.
 
 EVERY EXIT WRITES THE CURSOR, THEN RELEASES (GAL-D40, GAL-D41). Every path out
 of a tick that holds the lock, setup-pending and a job still in flight included,
@@ -159,7 +204,8 @@ that fetch is how this loop merges; a temporary worktree for verify is fine and
 is removed in the same tick.
 
 STANDING HARD RULES. You never write production code. Your write surface is
-{{SP:1:LOOP_HOME}}/**, {{SP:3:RECEIPTS_DIR}} via the gate, {{PROJECT_STATE_FILE}},
+{{SP:1:LOOP_HOME}}/** except plan.json, prompt-pins.json and the pinned prompts,
+{{SP:3:RECEIPTS_DIR}} via the gate, {{PROJECT_STATE_FILE}},
 {{AGENT_RULES_FILE}}, and {{SP:8:LEDGER_PATH}} append-only. All git and all
 builds run through {{SP:4:EXEC_START}} on the machine holding the repo, as
 {{SP:4:SERVICE_ACCOUNT}}. Never run git checkout, restore, reset, clean, stash,

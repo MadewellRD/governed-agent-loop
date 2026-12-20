@@ -106,6 +106,19 @@ Describe 'setup-loop on a scratch repository' {
     (Get-Git $repo @('worktree', 'list', '--porcelain')).Out -join "`n" | Should -Not -Match 'arm-gal'
   }
 
+  It 'pins the tick prompt on the arming branch, and the armed pin verifies (GAL-D45)' {
+    $pinned = (Get-Git $repo @('show', 'ops/arm-gal:ops/pm/prompts/tick.prompt.md')).Out
+    $pinned[-1] | Should -Match '^PROMPT PIN: [0-9a-f]{64}$'
+    $armedScript = Join-Path $TestDrive 'armed-prompt-pin.ps1'
+    [System.IO.File]::WriteAllText($armedScript, ((Get-Git $repo @('show', 'ops/arm-gal:scripts/prompt-pin.ps1')).Out -join "`n"))
+    Push-Location $repo
+    try {
+      $out = & pwsh -NoProfile -File $armedScript -Verify -Ref 'ops/arm-gal' -PromptPath 'ops/pm/prompts/tick.prompt.md' -PinsPath 'ops/pm/prompt-pins.json' 2>&1 | Out-String
+      $LASTEXITCODE | Should -Be 0 -Because $out
+    } finally { Pop-Location }
+    $out | Should -Match ('PIN tick ' + $pinned[-1].Substring(12))
+  }
+
   It 'leaves the primary checkout identity as it was and sets the loop worktree its own (AC-P03-4)' {
     $nameAfter = Get-Git $repo @('config', '--get', 'user.name')
     $nameAfter.Exit | Should -Be $nameBefore.Exit
