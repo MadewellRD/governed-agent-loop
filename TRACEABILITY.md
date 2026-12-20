@@ -68,3 +68,4 @@ A new ledger entry lands with its row in the same change.
 | GAL-D42 | `scripts/kit-check.ps1` | Every ruling maps to an operative artifact or is marked advisory | operative |  |
 | GAL-D43 | `prompts/gatekeeper.prompt.md` | its owner has probably crashed, and only a supervisor run can steal the lock | operative |  |
 | GAL-D44 | `protocol/pm-tick.md` | Plan unit status is never carried | operative |  |
+| GAL-D45 | `protocol/pm-tick.md` | Step 0: Prompt pin | operative |  |

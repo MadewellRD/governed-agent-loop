@@ -145,12 +145,15 @@ with the swap-point tokens you resolved in step 1:
 | `scripts/setup-loop.template.ps1` | `scripts/setup-loop.ps1` |
 | `scripts/status-snapshot.template.ps1` | `scripts/status-snapshot.ps1` |
 | `scripts/status-validate.template.ps1` | `scripts/status-validate.ps1` |
+| `scripts/prompt-pin.template.ps1` | `scripts/prompt-pin.ps1` |
 | `status/build-status.template.html` | `{{SP:1:LOOP_HOME}}/status/build-status.html` |
 | `docs/DECISIONS.md` | `{{SP:8:LEDGER_PATH}}`, with a heading for the project's own entries appended |
 | (generated) | `{{SP:8:DEC_QUEUE_PATH}}`, empty, with the kit's header |
 | (generated) | `{{SP:1:LOOP_HOME}}/plan.json` |
 | (generated) | `{{SP:1:LOOP_HOME}}/loop-state.json`, on `{{SP:1:CURSOR_BRANCH}}` only |
 | (generated) | `{{SP:3:RECEIPTS_DIR}}`, which holds gate receipts, reviews and agent receipts |
+| (generated) | `{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md`, the resolved tick prompt ending in its PROMPT PIN line (GAL-D45) |
+| (generated) | `{{SP:1:LOOP_HOME}}/prompt-pins.json`, the pin every tick verifies before the mutex |
 | `prompts/*.prompt.md` | not copied into the repo; they become scheduled task prompts |
 
 setup-loop adds `.pm-status/` and `.worktrees/` to the target's `.gitignore`.
@@ -179,7 +182,9 @@ It does two things. It creates the loop branch from main, checked out at the
 cursor worktree, whose only commit is the initial cursor; the supervisor
 identity is set in that worktree's own config and nowhere else. And it creates
 the arming branch `ops/arm-gal` from main, holding every file the manifest
-places on main, and does not merge it. Review that branch with the user and
+places on main, and does not merge it. That includes the pinned tick prompt and
+the pins file, which it writes with `prompt-pin -Pin` from the resolved kit's
+`prompts/tick.prompt.md` (GAL-D45). Review that branch with the user and
 merge it through the project's own gate before step 4: the protocol reads every
 loop file except the cursor from main.
 
@@ -220,8 +225,16 @@ gatekeeper in front of it is a single point of failure on the component the
 whole loop depends on.
 
 1. Create the supervisor on an HOURLY schedule, not the backstop. The loop must
-   work without a gatekeeper first. Record its scheduler id as
-   `{{TICK_TASK_ID}}`; the gatekeeper prompt resolves it in step 3.
+   work without a gatekeeper first. Its prompt is the text of
+   `{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md` as merged on main, PROMPT PIN
+   line included, never the kit's `prompts/tick.prompt.md`: a tick started
+   without the pin refuses at step 0 (GAL-D45). Then read the stored prompt back
+   from the scheduler into a file and run, from the target repository,
+   `pwsh -NoProfile -Command "& ./scripts/prompt-pin.ps1 -Verify -File <that file>"`.
+   Exit 0 and a `PIN tick <hex>` line is the signature; anything else means the
+   stored prompt is not the pinned one, so fix the task before going on. Record
+   its scheduler id as `{{TICK_TASK_ID}}`; the gatekeeper prompt resolves it in
+   step 3.
 2. Create the decision session, both watchdogs and the status task.
 3. Create the gatekeeper with automatic approval and no device binding, then
    verify both before its first firing: the approval from the scheduler's task
@@ -280,6 +293,25 @@ After creation, list the tasks and read back each one's cron, model and
 permission mode, and confirm each one's device binding by the scheduler's own
 signal, since a listing may not expose it. Report them in a table. Do not fire
 the supervisor by hand.
+
+## Re-signing the tick prompt
+
+Do this whenever `prompts/tick.prompt.md` or `protocol/pm-tick.md` changes in the
+kit, and never by editing the stored prompt alone (GAL-D07, GAL-D45).
+
+1. Resolve the kit's `prompts/tick.prompt.md` with the step 1 values, as in
+   step 2.
+2. On a branch of the target, run
+   `pwsh -NoProfile -Command "& ./scripts/prompt-pin.ps1 -Pin -Source <resolved>/prompts/tick.prompt.md -Root ."`.
+   It rewrites `{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md` and the tick entry of
+   `{{SP:1:LOOP_HOME}}/prompt-pins.json` and prints `PINNED tick <hex>`.
+   Commit both and merge through the project's gate. From that merge until the
+   next step is done, every tick refuses with PROMPT PIN MISMATCH. That is the
+   check working, so keep the gap short.
+3. Replace the supervisor task's prompt with the merged pinned file's text.
+   Leave its model and schedule as they are.
+4. Read the stored prompt back and run `prompt-pin.ps1 -Verify -File <read-back>`.
+   Exit 0 is the re-signature. Report the hex.
 
 ## Step 5: the first packet
 

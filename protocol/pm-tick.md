@@ -100,9 +100,36 @@ holds nothing and writes nothing.
 
 ---
 
+## Step 0: Prompt pin (GAL-D45)
+
+The stored scheduled-task prompt ends with a line `PROMPT PIN: <hex>`, the
+SHA-256 of its body. Before the mutex, run through `{{SP:4:EXEC_START}}` in
+`{{SP:1:REPO_ROOT}}`:
+
+```
+pwsh -NoProfile -Command "& ./scripts/prompt-pin.ps1 -Verify"
+```
+
+It reads `{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md` and
+`{{SP:1:LOOP_HOME}}/prompt-pins.json` from `{{SP:1:MAIN}}` by ref, checks that
+they agree, and prints `PIN tick <hex>`. Compare that hex with the PROMPT PIN
+line of the prompt you were started with. A non-zero exit, a prompt with no
+PROMPT PIN line, or any difference in any character is a refusal to run: do not
+take the lock, write nothing, and end with the one line `PROMPT PIN MISMATCH:
+stored <your pin or none>, main <printed pin or the error>`. A tick that refuses
+leaves `last_tick` stale, which is how the watchdogs see it. Only the operator
+re-pins; no run edits the pinned prompt, the pins file or the stored prompt.
+
+The check binds the prompt you were started with to the prompt pinned on
+`{{SP:1:MAIN}}` through its pin line. It cannot hash its own prompt, so an edit
+to the stored body that keeps the pin line is caught by the install read-back
+(`-Verify -File`), not here.
+
+---
+
 ## Step 1: Mutex, cursor, clock
 
-1a. Acquire the mutex before reading anything else:
+1a. Acquire the mutex before reading anything else but the prompt pin of step 0:
 
 ```
 git update-ref --create-reflog -m "pm tick lock" refs/pm/tick-lock <HEAD-of-{{SP:1:MAIN}}> ""
@@ -506,5 +533,8 @@ A tick with nothing to report ends with one quiet line.
 This file merges under the gate like every other record. An amendment is a packet
 or a bookkeeping carry, never a direct edit, and never a change to the stored
 scheduled-task prompt alone (GAL-D07). When an amendment lands, the stored prompt
-is updated afterwards to restate it, and the operator re-signs the prompt. The
-prompt follows the protocol; it never leads it.
+is updated afterwards to restate it, and the operator re-signs the prompt: pins
+the resolved prompt with `scripts/prompt-pin.ps1 -Pin` on a branch that merges
+under the gate, installs the pinned copy as the supervisor's prompt, and reads it
+back with `-Verify -File` (GAL-D45). Until the stored prompt carries the new pin,
+every tick refuses at step 0. The prompt follows the protocol; it never leads it.

@@ -14,7 +14,8 @@
   2. Creates the arming branch from main in a temporary worktree, writes every
      file the manifest places on main (the kit files, the ledger with a heading
      for the project's own entries, the empty decision queue, the receipts
-     directory and the .gitignore lines), commits them as the supervisor
+     directory, the pinned tick prompt and its pins file (GAL-D45) and the
+     .gitignore lines), commits them as the supervisor
      identity, and removes the temporary worktree. The arming branch is not
      merged: the operator merges it through the project's own gate.
 
@@ -168,6 +169,8 @@ $copies = [System.Collections.Generic.List[object]]::new()
 $queueTarget = $null
 $receiptsTarget = $null
 $cursorTarget = $null
+$pinnedTarget = $null
+$pinsTarget = $null
 foreach ($entry in @($manifest.entries)) {
     if ($entry.branch -eq 'cursor') {
         if ($entry.kind -ne 'cursor') { Exit-Setup "kit-manifest.json places a '$($entry.kind)' entry on the cursor branch; only the cursor lives there" }
@@ -185,6 +188,10 @@ foreach ($entry in @($manifest.entries)) {
         $queueTarget = $target
     } elseif ($entry.kind -eq 'receipts') {
         $receiptsTarget = $target
+    } elseif ($entry.kind -eq 'pinned-prompt') {
+        $pinnedTarget = $target
+    } elseif ($entry.kind -eq 'prompt-pins') {
+        $pinsTarget = $target
     } elseif ($entry.kind -eq 'plan') {
         Write-Line "   note $target is seeded by the setup skill from the project's registry; this script does not write it"
     } else {
@@ -194,6 +201,12 @@ foreach ($entry in @($manifest.entries)) {
 if ($null -eq $cursorTarget) { Exit-Setup 'kit-manifest.json declares no cursor entry' }
 if ($null -eq $queueTarget) { Exit-Setup 'kit-manifest.json declares no decision queue entry' }
 if ($null -eq $receiptsTarget) { Exit-Setup 'kit-manifest.json declares no receipts entry' }
+if ($null -eq $pinnedTarget -or $null -eq $pinsTarget) { Exit-Setup 'kit-manifest.json must declare both the pinned tick prompt and the prompt pins file (GAL-D45)' }
+$pinScript = Join-Path -Path $kitPath -ChildPath 'scripts/prompt-pin.template.ps1'
+$tickSource = Join-Path -Path $kitPath -ChildPath 'prompts/tick.prompt.md'
+foreach ($f in @($pinScript, $tickSource)) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { Exit-Setup "kit file '$f' is missing; the tick prompt cannot be pinned (GAL-D45)" }
+}
 
 # No swap-point token survives in anything this script copies. The per-packet
 # tokens the setup skill names are the only permitted survivors, and only in
@@ -207,6 +220,9 @@ foreach ($c in $copies) {
         if ($packetFiles -contains $c.Kit -and $packetTokens -contains $m.Value) { continue }
         $unresolved.Add("$($c.Kit): $($m.Value)")
     }
+}
+foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText($tickSource), '\{\{[A-Z_:0-9]+\}\}')) {
+    $unresolved.Add("prompts/tick.prompt.md: $($m.Value)")
 }
 if ($unresolved.Count -gt 0) {
     Exit-Setup "unresolved placeholders in the kit; resolve them (setup skill step 2) and re-run: $(@($unresolved | Sort-Object -Unique) -join '; ')"
@@ -331,6 +347,14 @@ if ($armBranchExists) {
             $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $keep)
             [System.IO.File]::WriteAllText($keep, '')
             Write-Line "   ok   receipts directory $receiptsTarget"
+        }
+
+        if ((Test-OnMain $pinnedTarget) -or (Test-OnMain $pinsTarget)) {
+            Write-Line "   skip the tick prompt is already pinned on $MainBranch; re-pin it as the setup skill's re-signing section says"
+        } else {
+            & $pinScript -Pin -Source $tickSource -Root $armAbs -Name 'tick' -PromptPath $pinnedTarget -PinsPath $pinsTarget
+            if ($LASTEXITCODE -ne 0) { Exit-Setup "prompt-pin refused the tick prompt (exit $LASTEXITCODE)" }
+            Write-Line "   ok   tick prompt pinned at $pinnedTarget, its pin in $pinsTarget"
         }
 
         $ignorePath = Join-Path -Path $armAbs -ChildPath '.gitignore'
