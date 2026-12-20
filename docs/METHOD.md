@@ -484,8 +484,9 @@ we, when does it finish, what is in flight, what is blocking.
 It has three layers and one direction of flow. The plan of record (`plan.json`)
 makes the plan countable: every unit, its lane and phase, its status, its evidence
 when done. It lives in the repository under the gate, so it has the same
-provenance as the code; unattended runs move a unit's status at dispatch and
-merge and nothing else. The snapshot script reads the tree by ref and emits one
+provenance as the code, and no unattended run writes it: a unit's progress is
+derived from the gate receipts on main and the cursor, never stored, so main
+stays gate-only (GAL-D44). The snapshot script reads the tree by ref and emits one
 document with the sha of every source on it; it is deterministic and contains no
 judgment, and a validator refuses to publish anything that fails its schema or
 its arithmetic. The page is a fixed renderer over that document, built once and

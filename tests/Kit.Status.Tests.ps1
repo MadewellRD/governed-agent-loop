@@ -1,8 +1,9 @@
 # The status plane on a scratch repository: merges come from supervisor gate
 # receipts on main and never from commit subjects, the quiet streak comes from
 # the GAL-D41 cursor grammar, parked and cut units roll up and validate, a bad
-# window start fails before anything is written, and the page carries no
-# reference project's text.
+# window start fails before anything is written, plan unit status is derived
+# from receipts and the cursor without writing the plan (GAL-D44), and the page
+# carries no reference project's text.
 
 BeforeAll {
   $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -60,9 +61,9 @@ BeforeAll {
     } finally { Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE -ErrorAction SilentlyContinue }
     return (& git -C $Repo rev-parse HEAD)
   }
-  function New-GateReceipt([string] $Id, $Packet, [string] $Role, [bool] $Passed, [DateTimeOffset] $At) {
+  function New-GateReceipt([string] $Id, $Packet, [string] $Role, [bool] $Passed, [DateTimeOffset] $At, $Unit = $null, $Closes = $null) {
     return [ordered]@{
-      schema = 'gal-gate-receipt-v2'; receipt_id = $Id; packet = $Packet
+      schema = 'gal-gate-receipt-v2'; receipt_id = $Id; packet = $Packet; unit = $Unit; closes_unit = $Closes
       timestamp_utc = $At.ToString('yyyy-MM-ddTHH:mm:ssZ')
       head_commit_at_gen = ('a' * 40); bound_tree_hash = ($Id + ('0' * 52)); binds_commit = $null; working_tree_dirty = $false
       steps = @([ordered]@{ name = 'test'; blocking = $true; passed = $Passed })
@@ -130,6 +131,55 @@ BeforeAll {
     }
     & git -C $repo switch -q main 2>$null
     return [pscustomobject]@{ Repo = $repo; Merges = $out }
+  }
+
+  # A repository whose plan units move only by evidence: closing and non-closing
+  # supervisor merges, a failed supervisor gate and an agent-role pass that name a
+  # unit and must not count, a cut unit with a closing merge, a seeded done unit,
+  # a merge naming a unit the plan lacks, and a cursor with a unit in flight.
+  function New-UnitRepo {
+    $repo = Join-Path $TestDrive ('units-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $repo
+    & git -C $repo init -q -b main 2>$null
+    $plan = [ordered]@{
+      schema = 'gal-plan-v1'; generated_at = $base.ToString('yyyy-MM-ddTHH:mm:ssZ'); generated_from = [ordered]@{ main = ('b' * 40) }
+      plan_of_record = [ordered]@{ name = 'Unit plan'; started = '2026-01-01'; original_end = $now.AddDays(30).ToString('yyyy-MM-dd'); rule = 'r'; rebaseline = $null; phases = @('P1') }
+      assumptions = [ordered]@{ packets_per_unit_default = 2; packets_per_unit_band = @(1, 3) }
+      lanes = @([ordered]@{ id = 'L1'; name = 'Lane one' })
+      units = @(
+        [ordered]@{ id = 'A1'; title = 'closed by a merge'; lane = 'L1'; phase = 'P1'; status = 'planned'; source = 's' }
+        [ordered]@{ id = 'A2'; title = 'merged, not closed'; lane = 'L1'; phase = 'P1'; status = 'queued'; source = 's' }
+        [ordered]@{ id = 'A3'; title = 'in flight on the cursor'; lane = 'L1'; phase = 'P1'; status = 'planned'; source = 's' }
+        [ordered]@{ id = 'A4'; title = 'cut, then merged'; lane = 'L1'; phase = 'P1'; status = 'cut'; source = 's' }
+        [ordered]@{ id = 'A5'; title = 'only failed or agent gates'; lane = 'L1'; phase = 'P1'; status = 'planned'; source = 's' }
+        [ordered]@{ id = 'A6'; title = 'seeded done'; lane = 'L1'; phase = 'P1'; status = 'done'; source = 's' }
+      )
+      invariants = @([ordered]@{ id = 'I1'; name = 'one in flight'; status = 'enforced'; evidence = 'gate'; asserted = '2026-12-01' })
+    }
+    Write-Json $repo 'ops/pm/plan.json' $plan
+    Write-Text $repo 'docs/DECISIONS.md' "# Ledger`n"
+    Write-Text $repo 'ops/pm/DEC-PENDING.md' "# Queue`n"
+    $null = Save-Commit $repo 'plan' $base
+    $t = $base.AddHours(1)
+    $rows = @(
+      @('c0ffee000011', 'PKT-011', 'supervisor', $true, 'A1', $true)
+      @('c0ffee000012', 'PKT-012', 'supervisor', $true, 'A2', $false)
+      @('c0ffee000014', 'PKT-014', 'supervisor', $true, 'A4', $true)
+      @('fa1100000015', 'PKT-015', 'supervisor', $false, 'A5', $true)
+      @('a9e000000016', 'PKT-016', 'agent', $true, 'A5', $true)
+      @('c0ffee000017', 'PKT-017', 'supervisor', $true, 'ZZ9', $true)
+    )
+    foreach ($row in $rows) {
+      Write-Json $repo "docs/gate-receipts/$($row[0]).json" (New-GateReceipt $row[0] $row[1] $row[2] $row[3] $t $row[4] $row[5])
+      $null = Save-Commit $repo "$($row[1]) receipt" $t
+      $t = $t.AddHours(1)
+    }
+    & git -C $repo switch -q -c ops/pm-loop 2>$null
+    $cursor = [ordered]@{ schema = 'gal-cursor-v1'; state = 'dispatched'; merge_hold = $false; lock = $null; queued = @(); parked = @(); dec_pending_inbox = @(); last_tick = $now.AddMinutes(-10).ToString('yyyy-MM-ddTHH:mm:ssZ'); current_packet = 'PKT-018'; current_unit = 'A3'; job_id = 'job-18'; branch = 'pkt/018'; dispatched_at = $now.AddMinutes(-20).ToString('yyyy-MM-ddTHH:mm:ssZ'); lock_history = @() }
+    Write-Json $repo 'ops/pm/loop-state.json' $cursor
+    $null = Save-Commit $repo 'cursor: tick t1 dispatched' $t
+    & git -C $repo switch -q main 2>$null
+    return $repo
   }
 
   function Invoke-Snapshot([string] $Repo, [string] $Kit, [string[]] $Extra = @()) {
@@ -247,6 +297,72 @@ Describe 'status snapshot on a scratch repository' {
       $r.Err | Should -Match 'ThroughputWindowStart'
       Test-Path -LiteralPath $r.File | Should -BeFalse
     }
+  }
+}
+
+Describe 'plan unit status derived from receipts (GAL-D44)' {
+
+  BeforeAll {
+    $kit = New-ResolvedStatusKit
+    $repo = New-UnitRepo
+    $planBlobBefore = & git -C $repo rev-parse 'main:ops/pm/plan.json'
+    $run = Invoke-Snapshot $repo $kit
+    $snap = [System.IO.File]::ReadAllText($run.File) | ConvertFrom-Json
+    $units = @{}
+    foreach ($u in @(@($snap.phases)[0].units)) { $units[$u.id] = $u }
+    $val = Invoke-Validate $kit $run.File
+  }
+
+  It 'marks a unit done from a closing supervisor merge, with the receipt as evidence' {
+    $run.Exit | Should -Be 0 -Because $run.Err
+    $units['A1'].status | Should -Be 'done'
+    $units['A1'].plan_status | Should -Be 'planned'
+    @($units['A1'].evidence.receipts) | Should -Be @('c0ffee000011')
+    @($units['A1'].evidence.packets) | Should -Be @('PKT-011')
+    $units['A1'].evidence.merged_sha | Should -Match '^[0-9a-f]{40}$'
+    $val.Exit | Should -Be 0 -Because $val.Out
+  }
+
+  It 'marks a unit in flight from a non-closing merge and from the cursor''s current unit' {
+    $units['A2'].status | Should -Be 'in_flight'
+    $units['A2'].evidence.closed | Should -BeFalse
+    $units['A3'].status | Should -Be 'in_flight'
+    $units['A3'].evidence | Should -BeNullOrEmpty
+  }
+
+  It 'keeps a cut unit cut, a seeded done unit done, and counts neither a failed supervisor gate nor an agent pass (negative control)' {
+    $units['A4'].status | Should -Be 'cut'
+    $units['A6'].status | Should -Be 'done'
+    $units['A5'].status | Should -Be 'planned'
+    $units['A5'].evidence | Should -BeNullOrEmpty
+    $p = @($snap.phases)[0]
+    $p.done | Should -Be 2
+    $p.in_flight | Should -Be 2
+    $p.planned | Should -Be 1
+    $p.cut | Should -Be 1
+    $snap.projection.remaining_units | Should -Be 3
+  }
+
+  It 'raises a risk for a merge naming a unit the plan lacks' {
+    $r = @($snap.risks | Where-Object { $_.id -eq 'unit-unknown' })
+    $r.Count | Should -Be 1
+    $r[0].text | Should -Match 'ZZ9'
+  }
+
+  It 'writes nothing to the repository: the plan blob and the working tree are unchanged' {
+    & git -C $repo rev-parse 'main:ops/pm/plan.json' | Should -Be $planBlobBefore
+    (& git -C $repo status --porcelain) | Should -BeNullOrEmpty
+  }
+
+  It 'the validator refuses a done unit with no closing receipt, and a cut unit reported otherwise (negative control)' {
+    $bad = Set-SnapshotField $run.File { param($j) ($j.phases[0].units | Where-Object { $_.id -eq 'A5' }).status = 'done' }
+    $v = Invoke-Validate $kit $bad
+    $v.Exit | Should -Be 1
+    $v.Out | Should -Match 'unit A5: done with no closing receipt'
+    $bad2 = Set-SnapshotField $run.File { param($j) ($j.phases[0].units | Where-Object { $_.id -eq 'A4' }).status = 'done' }
+    $v2 = Invoke-Validate $kit $bad2
+    $v2.Exit | Should -Be 1
+    $v2.Out | Should -Match 'unit A4: cut in the plan'
   }
 }
 

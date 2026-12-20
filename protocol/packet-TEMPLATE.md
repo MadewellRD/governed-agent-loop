@@ -11,6 +11,8 @@ Delete these comments when the packet is cut.
 **Branch:** `{{type}}/{{short-slug}}` cut from `{{SP:1:MAIN}}` at `{{sha}}`
 **Worktree:** `.worktrees/agent-PKT-{{NNN}}`
 **Authorising decision(s):** {{GAL-Dnn or project Dnn}}
+**Plan unit:** {{unit id from plan.json, or none}}
+**Closes unit:** {{yes if merging this packet completes the unit, else no; none when no unit}}
 **Dispatched:** {{host-clock timestamp, filled by the supervisor}}
 **Attempt:** {{1}}
 

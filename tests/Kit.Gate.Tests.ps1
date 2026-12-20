@@ -47,7 +47,7 @@ BeforeAll {
 
   function Invoke-Gate {
     param([string] $Repo, [hashtable] $Params = @{}, [hashtable] $Environment = @{})
-    $vars = @{ GAL_ROLE = 'supervisor'; GAL_IDENTITY = 'gate-test'; GAL_JOB_ID = $null; GAL_PACKET = $null; TEST_DATABASE_URL = 'postgres://gate-test.invalid/db' }
+    $vars = @{ GAL_ROLE = 'supervisor'; GAL_IDENTITY = 'gate-test'; GAL_JOB_ID = $null; GAL_PACKET = $null; GAL_UNIT = $null; GAL_UNIT_CLOSES = $null; TEST_DATABASE_URL = 'postgres://gate-test.invalid/db' }
     foreach ($k in $Environment.Keys) { $vars[$k] = $Environment[$k] }
     $p = @{ ToolchainName = '' }
     foreach ($k in $Params.Keys) { $p[$k] = $Params[$k] }
@@ -214,6 +214,45 @@ Describe 'Gate preconditions and fields' {
     $r.Receipt.generated_by.job_id | Should -Be 'job-7'
     $r.Receipt.packet | Should -Be 'PKT-042'
     Test-Receipt $r.Text | Should -BeTrue
+  }
+
+  It 'records the plan unit and whether the packet closes it (GAL-D44)' {
+    $repo = New-ScratchRepo 'unit-closes'
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } @{ GAL_PACKET = 'PKT-043'; GAL_UNIT = 'U-7'; GAL_UNIT_CLOSES = 'true' }
+    $r.Exit | Should -Be 0 -Because $r.Output
+    $r.Receipt.unit | Should -Be 'U-7'
+    $r.Receipt.closes_unit | Should -BeTrue
+    $r.Receipt.preconditions.unit_declared_well | Should -BeTrue
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+
+  It 'writes null unit fields when no unit is declared (GAL-D44)' {
+    $repo = New-ScratchRepo 'unit-none'
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } @{ GAL_PACKET = 'PKT-044' }
+    $r.Exit | Should -Be 0 -Because $r.Output
+    $r.Receipt.PSObject.Properties.Name | Should -Contain 'unit'
+    $r.Receipt.unit | Should -BeNullOrEmpty
+    $r.Receipt.closes_unit | Should -BeNullOrEmpty
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+
+  It 'fails closed on a unit with no closes value, a closes value with no unit, or a malformed unit id (GAL-D44, negative control)' {
+    $cases = @(
+      @{ GAL_UNIT = 'U-7'; GAL_UNIT_CLOSES = $null }
+      @{ GAL_UNIT = $null; GAL_UNIT_CLOSES = 'true' }
+      @{ GAL_UNIT = 'u-7'; GAL_UNIT_CLOSES = 'false' }
+      @{ GAL_UNIT = 'U-7'; GAL_UNIT_CLOSES = 'yes' }
+    )
+    $n = 0
+    foreach ($c in $cases) {
+      $n++
+      $repo = New-ScratchRepo "unit-bad-$n"
+      $r = Invoke-Gate $repo @{ StepsFile = $passSteps } $c
+      $r.Exit | Should -Be 1 -Because "case $n must fail closed"
+      $r.Receipt.preconditions.unit_declared_well | Should -BeFalse
+      $r.Receipt.unit | Should -BeNullOrEmpty
+      Test-Receipt $r.Text | Should -BeTrue
+    }
   }
 
   It 'records a channel pin as matching, with pin_kind channel (AC-P07-7)' {

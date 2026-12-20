@@ -258,6 +258,78 @@
           "cut": {
             "type": "integer",
             "minimum": 0
+          },
+          "units": {
+            "type": "array",
+            "description": "Each unit with its derived status beside the status the plan file stores (GAL-D44). evidence is null when no merged supervisor receipt names the unit.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "status",
+                "plan_status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "planned",
+                    "queued",
+                    "in_flight",
+                    "done",
+                    "blocked",
+                    "parked",
+                    "cut"
+                  ]
+                },
+                "plan_status": {
+                  "enum": [
+                    "planned",
+                    "queued",
+                    "in_flight",
+                    "done",
+                    "blocked",
+                    "parked",
+                    "cut"
+                  ]
+                },
+                "evidence": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "packets",
+                    "receipts",
+                    "merged_sha",
+                    "closed"
+                  ],
+                  "properties": {
+                    "packets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "merged_sha": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "closed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -306,6 +378,78 @@
           "cut": {
             "type": "integer",
             "minimum": 0
+          },
+          "units": {
+            "type": "array",
+            "description": "Each unit with its derived status beside the status the plan file stores (GAL-D44). evidence is null when no merged supervisor receipt names the unit.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "status",
+                "plan_status"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "planned",
+                    "queued",
+                    "in_flight",
+                    "done",
+                    "blocked",
+                    "parked",
+                    "cut"
+                  ]
+                },
+                "plan_status": {
+                  "enum": [
+                    "planned",
+                    "queued",
+                    "in_flight",
+                    "done",
+                    "blocked",
+                    "parked",
+                    "cut"
+                  ]
+                },
+                "evidence": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "packets",
+                    "receipts",
+                    "merged_sha",
+                    "closed"
+                  ],
+                  "properties": {
+                    "packets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "receipts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "merged_sha": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
+                    "closed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
