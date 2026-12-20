@@ -162,12 +162,12 @@ BeforeAll {
     $null = Save-Commit $repo 'plan' $base
     $t = $base.AddHours(1)
     $rows = @(
-      @('c0ffee000011', 'PKT-011', 'supervisor', $true, 'A1', $true)
-      @('c0ffee000012', 'PKT-012', 'supervisor', $true, 'A2', $false)
-      @('c0ffee000014', 'PKT-014', 'supervisor', $true, 'A4', $true)
-      @('fa1100000015', 'PKT-015', 'supervisor', $false, 'A5', $true)
-      @('a9e000000016', 'PKT-016', 'agent', $true, 'A5', $true)
-      @('c0ffee000017', 'PKT-017', 'supervisor', $true, 'ZZ9', $true)
+      ,@('c0ffee000011', 'PKT-011', 'supervisor', $true, 'A1', $true)
+      ,@('c0ffee000012', 'PKT-012', 'supervisor', $true, 'A2', $false)
+      ,@('c0ffee000014', 'PKT-014', 'supervisor', $true, 'A4', $true)
+      ,@('fa1100000015', 'PKT-015', 'supervisor', $false, 'A5', $true)
+      ,@('a9e000000016', 'PKT-016', 'agent', $true, 'A5', $true)
+      ,@('c0ffee000017', 'PKT-017', 'supervisor', $true, 'ZZ9', $true)
     )
     foreach ($row in $rows) {
       Write-Json $repo "docs/gate-receipts/$($row[0]).json" (New-GateReceipt $row[0] $row[1] $row[2] $row[3] $t $row[4] $row[5])
