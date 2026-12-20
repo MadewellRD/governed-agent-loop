@@ -160,6 +160,7 @@ queue is append-only intake and closure lives only in the ledger.
 | Path | What it is |
 |---|---|
 | `SWAP-POINTS.md` | Everything that changes per stack, OS and execution substrate. Read this second. |
+| `docs/QUICKSTART.md` | The operator guide: prerequisites, first install, a normal day, stopping and recovering. Read this first. |
 | `docs/METHOD.md` | Why each piece exists, in full. The reasoning the rest assumes. |
 | `docs/FAILURE-LOG.md` | The incidents that produced each rule, with dates and hashes. |
 | `docs/DECISIONS.md` | The portable decisions, generalized from the reference implementation. |
@@ -183,6 +184,10 @@ queue is append-only intake and closure lives only in the ledger.
 ---
 
 ## Quickstart
+
+Running a loop for the first time? Read [`docs/QUICKSTART.md`](docs/QUICKSTART.md):
+the operator guide to what you need, the first install step by step, a normal
+day, and how to stop or recover. The short version:
 
 1. Read `SWAP-POINTS.md` and fill in the ten project-specific values.
 2. Copy `protocol/` and `scripts/` into your target repo under `ops/pm/`.

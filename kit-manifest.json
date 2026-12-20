@@ -28,6 +28,7 @@
     { "kit": "TRACEABILITY.md", "target": null, "branch": null, "kind": "doc", "note": "Maps every ledger id to the artifact that makes it operative; kit-check rule 12 keeps it total. Not copied." },
     { "kit": "GOVERNANCE.md", "target": null, "branch": null, "kind": "doc", "note": "The kit repository's own governance profile; a target writes its own. Not copied." },
     { "kit": "SWAP-POINTS.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator during setup; not copied." },
+    { "kit": "docs/QUICKSTART.md", "target": null, "branch": null, "kind": "doc", "note": "The operator quickstart; not copied." },
     { "kit": "docs/METHOD.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator; not copied." },
     { "kit": "docs/FAILURE-LOG.md", "target": null, "branch": null, "kind": "doc", "note": "The reference record the ledger cites; not copied." },
     { "kit": "LICENSE", "target": null, "branch": null, "kind": "doc", "note": "The kit's licence; not copied." },
