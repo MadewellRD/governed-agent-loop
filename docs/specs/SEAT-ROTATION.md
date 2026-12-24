@@ -1,6 +1,6 @@
 # GAL seat rotation: normative spec
 
-Status: frozen by the operator at SG0 on 2026-12-23. Normative; it changes only by dated amendment.
+Status: frozen by the operator at SG0 on 2026-12-23. Normative; it changes only by dated amendment. Amendment A1, approved 2026-12-24, is section 10; where it differs from sections 1 to 8, A1 wins.
 
 GAL gets one vendor-neutral pool of coding seats. Codex and Claude Code seats follow the same rules: when a seat runs out, the PM moves the same packet to the next seat, keeps the partial work, and brings the first seat back after its reset. Plan id SEATROT, version 1.0, written against kit `main` at `71c5a95`.
 
@@ -324,3 +324,93 @@ Kit facts come from `main` at `71c5a95`. Some vendor pages were read as stored c
 - OpenAI: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode.md), [rules](https://learn.chatgpt.com/docs/agent-configuration/rules.md), [Windows sandbox](https://learn.chatgpt.com/docs/windows/windows-sandbox.md), [authentication](https://learn.chatgpt.com/docs/auth.md)
 - Anthropic: [usage credits](https://support.claude.com/en/articles/12429409), [consumer terms](https://www.anthropic.com/legal/consumer-terms)
 - Pages behind each fact are linked in section 3.
+
+## 10. Amendment A1: seats run in a container, and Gemini joins the pool
+
+Approved by the operator on 2026-12-24. Every coding seat, whether Codex, Claude Code or Gemini, runs in the same locked-down Linux container. Gemini becomes the third vendor.
+
+### 10.1 Why
+
+S01 check 3 failed. As the nMCP service account, both Codex Windows sandbox modes that need no administrator failed: `mxc` ended every command with `0xC0000142`, and `unelevated` hung. The `elevated` mode needs administrator setup and was not tried. Claude Code 2.1.300 has no working sandbox on native Windows. A command started by nMCP can also write outside every nMCP root, so nMCP does not contain a seat either.
+
+### 10.2 Evidence
+
+One image held Codex 0.180.0 and Claude Code 2.1.358; a second added Antigravity CLI 1.6.4. Each CLI ran on the laptop as the nMCP service account, with a local mock model choosing its commands.
+
+| Check | Codex | Claude Code | Antigravity |
+| --- | --- | --- | --- |
+| Edit, `git add`, commit and run a PowerShell gate script | Works | Works | Works |
+| Write to the source repository or system folders | Blocked | Blocked | Blocked |
+| Reach GitHub, directly or through the proxy | Blocked | Blocked | Blocked |
+| Six denied git verbs, plain and `git -C` forms | 12 of 12 refused | 12 of 12 refused | 12 of 12 refused |
+| Reach its own vendor through the proxy | Yes | Yes | Not tested |
+| Real job on a logged-in seat | Passed | Open | Open |
+
+A bundle of the Codex and Claude Code commits was verified and fetched on Windows. Git failed in a linked worktree mounted from Windows, and a clone mounted from Windows could not commit, which is why SEAT-093 and SEAT-094 exist.
+
+The real Codex seat reported one weekly window (10,080 minutes), no five-hour window and no credits, so an exhausted seat can stay out for up to seven days. The app-server reply includes an account id, which must be removed before any output becomes a fixture or a log. S01 check 6 passes. Check 2 passes for Codex and is open for the other two vendors.
+
+### 10.3 Container requirements
+
+| Id | Requirement | Accept when |
+| --- | --- | --- |
+| SEAT-090 | All three profiles run from one image, pinned by digest, with all three CLI versions pinned in it and self-update turned off. A project adds its own toolchain in an image built on top. | Dispatch refuses a tag without a digest. |
+| SEAT-091 | The container has a read-only root, no capabilities, `no-new-privileges`, a non-root user, and memory and process limits. It never mounts the Docker socket or another seat's home. | The dispatch fixture holds each flag. Negative control: removing any one fails. |
+| SEAT-092 | The seat's network has no route out except a proxy that allows a named list of vendor hosts. | A live run reaches the vendor and is refused at GitHub, directly and through the proxy. |
+| SEAT-093 | Each packet gets one work volume, cloned from a read-only mount of the repository. No agent process can write to a Windows folder. | A live write to the source mount is refused, and the host tree is unchanged. |
+| SEAT-094 | Work returns only as a git bundle made by a container with no network. The supervisor fetches it to `refs/gal/incoming`, checks it descends from the dispatch tip, then moves the packet branch. | Negative controls: a corrupt bundle and a rewritten history are both refused. |
+| SEAT-095 | The supervisor never runs git inside a work volume from Windows, because an agent can plant hooks or settings there. | Protocol test and a planted-hook test. |
+| SEAT-096 | The supervisor's gate runs agent-written code in the same kind of container, with no network and no seat home. | A test that tries to write outside the work folder fails during the gate. |
+| SEAT-097 | A guard in front of git refuses the GAL-D12 verbs in every spelling. It prevents mistakes; it is not a security boundary. SEAT-094 is the backstop. | All 12 forms are refused on all three profiles. |
+
+### 10.4 Gemini requirements
+
+The Gemini seat runs Google's Antigravity CLI, `agy`. Since June 18, 2026, Gemini CLI no longer serves free, Google AI Pro or Ultra accounts ([Gemini CLI readme](https://github.com/google-gemini/gemini-cli)).
+
+| Id | Requirement | Accept when |
+| --- | --- | --- |
+| SEAT-100 | A third profile, `antigravity`, has the same fields as the other two. SEAT-001 to SEAT-006 and every rotation rule apply to it unchanged. | The SEAT-001 schema test passes for three profiles. |
+| SEAT-101 | The profile pins a Gemini model. Antigravity also sells Claude models, so review independence follows the model's vendor, not the CLI's. | A seat set to a Claude model cannot review Claude work. |
+| SEAT-102 | `quota` needs `RESOURCE_EXHAUSTED` and an empty quota bucket with a future reset from `agy usage --json`. A 429 without that is `transient`. | Fixtures for both cases, recorded from a real seat. |
+| SEAT-103 | `agy login --status` must pass before each dispatch. A failure is `auth`. | A logged-out seat is disabled without starting a run. |
+| SEAT-104 | Paid credit overage is off unless the seat has `credits: true`. Telemetry is off before the seat sees private code, because personal plans let Google use interactions to improve its products by default. | Setup reads back both settings. |
+| SEAT-105 | Default order is Codex A, Codex B, Gemini, then any Claude coding seat. | The selection test covers the four-seat list. |
+
+| Id | Fact | Evidence |
+| --- | --- | --- |
+| F18 | A quota error exits 3 and prints an `AGY_ERROR` JSON line on stderr with status `RESOURCE_EXHAUSTED` and code 429. It is marked `retryable: true`, so that flag proves nothing. | Mock run with an API key; a plan account may differ |
+| F19 | Paid personal plans refresh every five hours under a weekly cap. `agy usage --json` reports quota without a model call. | [Plans](https://antigravity.google/docs/plans.md); [changelog](https://github.com/google-antigravity/antigravity-cli) |
+| F20 | A logged-out `agy -p` waits for a login instead of failing at once. | Lab run |
+| F21 | The terms allow headless use and calling the unmodified CLI from another harness. They ban pooling entitlements across multiple users and do not address one person with several plans. | [Terms](https://antigravity.google/terms/), section 6 |
+
+### 10.5 Changes to frozen text
+
+| Item | Was | Becomes |
+| --- | --- | --- |
+| SEAT-001, GAL-D(46), S02 | Two profiles | Three profiles |
+| SEAT-003 | Codex uses the `workspace-write` sandbox | Codex uses `danger-full-access` inside the container only. Dispatch refuses that setting anywhere else. Claude uses `dontAsk`. |
+| SEAT-005 | Network off | Vendor hosts only, through the proxy |
+| SEAT-011 | Home folder protected by a Windows access list | One Docker volume per seat, mounted only into that seat's container |
+| SEAT-012 | Login seeded on the laptop | Codex and Gemini log in inside the container. Claude keeps its `setup-token` secret, passed by variable name only. |
+| SEAT-040, 041, 047 | Checkpoints, handoff and lock cleanup happen in a linked worktree | The same rules apply inside the packet's work volume, run by a container with no network |
+| SEAT-044 | Handoffs between Codex and Claude | Also to and from Gemini |
+| SEAT-070 | Two vendors | Unchanged rule. Claude as supervisor reviews Gemini work, and a Gemini seat may review Claude or Codex work. |
+| SG0-D1, GAL-D(52) | OpenAI and Anthropic | Google as well: one Gemini seat needs no entry, a second does |
+| SG0-D2 | Codex A, Codex B, then Claude | SEAT-105 |
+| S01 fallback | WSL2 | This amendment |
+| S01 checks 1 and 3 to 5 | Windows binary and sandbox | The Linux image |
+
+One ledger entry is added, under the rules of section 5.
+
+| Id | Question | Disposition | Rejected, and why |
+| --- | --- | --- | --- |
+| GAL-D(53) | What contains a coding agent? | One locked-down container for every vendor. | Vendor sandboxes: Claude Code has none on native Windows, and the Codex modes tested fail under the service account. |
+
+One work item is added: S11, branch `kit/s11-seat-container`, delivers SEAT-090 to SEAT-097 and GAL-D(53). It depends on SG1, and S02 depends on it. S02 also delivers SEAT-100, SEAT-101 and SEAT-104; S04 delivers SEAT-102, SEAT-103 and SEAT-105.
+
+### 10.6 Named gaps
+
+- **Windows-only projects.** A Linux container cannot build or test code that needs Windows. GAL seats cannot serve those projects under this amendment.
+- **Real logins.** One Codex seat has run real jobs. No Claude coding seat or Google account has, a Codex token refresh has not been seen, and the real shape of Google's quota report is unknown.
+- **A seat can read its own login.** The CLI needs it, so agent commands can read it too. The proxy limits where it could be sent.
+- **Shared Docker engine.** Other containers may share the host's engine. The limits in SEAT-091 protect them.
