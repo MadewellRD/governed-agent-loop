@@ -163,6 +163,7 @@ queue is append-only intake and closure lives only in the ledger.
 | `docs/QUICKSTART.md` | The operator guide: prerequisites, first install, a normal day, stopping and recovering. Read this first. |
 | `docs/METHOD.md` | Why each piece exists, in full. The reasoning the rest assumes. |
 | `docs/FAILURE-LOG.md` | The incidents that produced each rule, with dates and hashes. |
+| `docs/specs/SEAT-ROTATION.md` | The frozen spec for rotating Codex and Claude Code coding seats. Planned work, not yet in the kit. |
 | `docs/DECISIONS.md` | The portable decisions, generalized from the reference implementation. |
 | `protocol/pm-tick.md` | The supervisor protocol, step by step. The protocol of record. |
 | `protocol/packet-TEMPLATE.md` | The unit of work: scope, criteria, invariants, tests, branch. |
