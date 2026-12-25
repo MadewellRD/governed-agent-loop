@@ -15,6 +15,8 @@ Delete these comments when the packet is cut.
 **Closes unit:** {{yes if merging this packet completes the unit, else no; none when no unit}}
 **Dispatched:** {{host-clock timestamp, filled by the supervisor}}
 **Attempt:** {{1}}
+**Setting:** {{normal, or hard when this is work for the strongest coder}}
+**Grant:** {{none, or the commands this packet needs beyond the base grant, each in backticks and separated by a comma and a space; this project usually needs: }}{{SP:5:AGENT_TOOL_GRANT}}
 
 ---
 
@@ -86,9 +88,9 @@ with no language-native harness, it names the deterministic self-check script th
 gate runs and the committed fixture it asserts over. Never prose, never a manual
 step.
 
-**Tool coverage:** every REQUIRED criterion below is achievable with the dispatch
-grant `{{SP:5:AGENT_TOOL_GRANT}}`. If a criterion needs a program not in that
-grant, the supervisor either extends the grant for this dispatch or marks the
+**Tool coverage:** every REQUIRED criterion below is achievable with the **Grant**
+line above, the base grant, git by verb and the exact gate command. If a criterion
+needs a program not in those, the supervisor either extends the line or marks the
 criterion ADVISORY before dispatching. An agent that finds itself unable to
 satisfy a REQUIRED criterion for lack of a tool must HALT, not improvise, and
 must say which tool.
@@ -141,9 +143,9 @@ and end. Do not end with a question. Do not improvise around it.
 - **Commit every green micro-step as you go.** A previous agent run died before
   it could report, and its commits were the only evidence that survived. Work
   that is not committed does not exist.
-- Never run `git checkout`, `restore`, `reset`, `clean`, `stash`, or any force
-  push. The harness denies them; do not attempt them.
-- Read `CLAUDE.md` (or the project's agent ground-rules file) first.
+- Never run `git checkout`, `restore`, `reset`, `clean`, `stash`, or `push`. The
+  harness denies them; do not attempt them.
+- Read `{{AGENT_RULES_FILE}}` first.
 - Scratch files may live untracked inside the worktree. Delete them before the
   gate-of-record run. Never commit them.
 - Do not push. The supervisor merges and publishes (GAL-D18).

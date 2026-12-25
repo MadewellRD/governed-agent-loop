@@ -1,7 +1,7 @@
 # Swap points
 
 Everything in this repo is written against one reference implementation: a Rust
-workspace on Windows, dispatching Claude Code through a governed MCP execution
+workspace on Windows, dispatching coding agents through a governed MCP execution
 runtime, scheduled by Claude scheduled tasks. None of those four choices is load
 bearing. This file is the list of what you change, what the reference uses, and
 what breaks if you get it wrong.
@@ -22,7 +22,7 @@ Fill these in before you copy anything. Everything else derives from them.
 | 2 | Gate command and step list | `scripts/gate.ps1`, 13 blocking steps plus 1 advisory |
 | 3 | Receipts directory (the binding exclusion) | `docs/gate-receipts/` |
 | 4 | Execution substrate | nMCP `execute_start` on Windows, service account `NT SERVICE\nMCP` |
-| 5 | Agent invocation and capability grant | `claude -p … --allowedTools Bash(cargo:*) …` |
+| 5 | Agent seats and capability grant | `seats.json` over two profiles, Codex and Antigravity; grant `cargo`, `gitleaks` |
 | 6 | Scheduler | Claude scheduled tasks, hourly gatekeeper, supervisor fired on demand with a sparse backstop; the three triggers still device-bound, with unbinding them the open recommendation after the third outage |
 | 7 | Exclusive resources the gate needs | one Postgres instance via `TEST_DATABASE_URL` |
 | 8 | Decision ledger path | `docs/DECISIONS.md`, append only, gated |
@@ -130,29 +130,41 @@ stalls.
 
 ---
 
-## 5. Agent invocation and capability grant
+## 5. Agent seats and capability grant
 
-Three parts: the binary and flags, the credential, and the tool grant.
+Three parts: the profile, the seats, and the grant. The supervisor never writes an
+agent's arguments; `scripts/seat-dispatch.ps1` builds them from these three
+(GAL-D46).
 
-**Flags.** Use a streaming output format so a killed agent still leaves a partial
-trail on disk. The reference learned this from a job that buffered its entire result
-to exit, died before exiting, and left two zero-byte logs. Its work survived only
-because the packet required committing every green step.
+**Profiles.** `agent-profiles.json` holds one entry per agent vendor, all with the
+same fields: binary, pinned version, arguments, rules file, grant mapping, deny
+mapping, credential kind, exhaustion evidence and reset source. The kit ships
+`codex` and `antigravity`. To add a vendor, add a profile and its rules format, put
+its CLI in the seat image, list its hosts in `container/egress.json`, and prove it
+with `scripts/seat-live-check.ps1`. Every profile must stream its output, so a
+killed agent still leaves a partial trail on disk. The reference learned this from a
+job that buffered its entire result to exit, died before exiting, and left two
+zero-byte logs. Its work survived only because the packet required committing every
+green step.
 
-**Credential.** Pass a reference, never a value. The reference uses
-`nmcp://secret/<name>` resolved by the runtime at call time, never appearing in
-arguments or logs. Note that the credential for dispatching the agent is a different
-secret from the one for publishing to a remote, and binding rules that admit one
-will refuse the other.
+**Seats.** `seats.json` lists the logins the loop may use, in order, each with the
+exact model and effort for normal and for hard packets. You name the models; a CLI's
+default is never used. A seat's login lives in its own Docker volume and is made by
+the operator inside the seat container. No token is passed at dispatch, so the only
+credential reference left is the one for publishing to a remote. A second seat of
+the same vendor needs a ledger entry in your project that says the vendor's terms
+permit it.
 
-**Grant.** Scope the tools to what the packet actually needs. Then check, before
-dispatching, that every required acceptance criterion is achievable with the grant
-you are about to pass. Rule 8 exists because a packet demanded a container build
+**Grant.** Scope the commands to what the packet actually needs, on its **Grant**
+line. Then check, before dispatching, that every required acceptance criterion is
+achievable with that line. Rule 8 exists because a packet demanded a container build
 proof from an agent with no container tool, and the packet's own fallback clause
 absorbed the failure so it read as an environment limit rather than a packet defect.
 
-**Also note:** granting the tool may not be sufficient. A capability can still be
-refused by an approval layer with no human present. Verify rather than assume.
+**Also note:** granting a command may not be sufficient. The seat image may not hold
+the program, and a capability can still be refused with no human present. Verify
+rather than assume. A grant is not a boundary either: what an ungranted command does
+differs by CLI, and each profile states it. The container is the boundary (GAL-D53).
 
 ---
 

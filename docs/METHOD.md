@@ -126,8 +126,9 @@ by the next tick, never handed to the human, because that reintroduces the lag t
 rule closes.
 
 **Provision and dispatch.** Write the next packet from the template, cut a branch
-from main, create a worktree, put the packet file in it, and start one agent with a
-scoped tool grant and a credential reference. Before dispatching, check every
+from main, put the packet file on it, clone it into a work volume, and start one
+agent there with a scoped tool grant, on a seat whose login stays in its own
+container (GAL-D46, GAL-D53). Before dispatching, check every
 required acceptance criterion against the grant. One agent. The cursor tracks one
 job; a second would be invisible to the next harvest.
 

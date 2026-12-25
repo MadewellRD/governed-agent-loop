@@ -44,7 +44,7 @@
           "enum": ["main", "cursor", null]
         },
         "kind": {
-          "enum": ["instruction", "schema", "script", "container", "page", "ledger", "queue", "plan", "cursor", "receipts", "pinned-prompt", "prompt-pins", "prompt", "doc", "skill", "kit-only"]
+          "enum": ["instruction", "schema", "script", "container", "page", "ledger", "queue", "plan", "seats", "cursor", "receipts", "pinned-prompt", "prompt-pins", "prompt", "doc", "skill", "kit-only"]
         },
         "note": { "type": "string" }
       },

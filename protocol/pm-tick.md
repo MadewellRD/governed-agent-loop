@@ -25,14 +25,12 @@ defaults stated here.
 | `{{SP:4:EXEC_STATUS}}` | read a job record | nMCP `execute_status` |
 | `{{SP:4:SERVICE_ACCOUNT}}` | identity the supervisor runs as | `NT SERVICE\nMCP` |
 | `{{SP:4:PUBLISH_CREDENTIAL}}` | credential reference for the governed publish, never a value; a different secret from the agent's | `nmcp://secret/github-pat` |
-| `{{SP:5:AGENT_BIN}}` | the agent executable | `claude` |
-| `{{SP:5:AGENT_CREDENTIAL}}` | credential reference, never a value | `nmcp://secret/Claude-Code-OAuth` |
-| `{{SP:5:AGENT_TOOL_GRANT}}` | the scoped tool grant | `Bash(cargo:*) Bash(git:*) Bash(pwsh:*) Bash(powershell:*) Bash(gitleaks:*)` |
+| `{{SP:5:AGENT_TOOL_GRANT}}` | the commands a packet of this project usually needs, beyond the base grant | `cargo`, `gitleaks` |
 | `{{SP:5:AGENT_TIMEOUT_MS}}` | job timeout | `14400000` |
 | `{{SP:7:EXCLUSIVE_RESOURCES}}` | what the gate needs alone | one Postgres via `TEST_DATABASE_URL` |
 | `{{SP:8:LEDGER_PATH}}` | decision ledger | `docs/DECISIONS.md` |
 | `{{SP:8:DEC_QUEUE_PATH}}` | pending decisions | `ops/pm/DEC-PENDING.md` |
-| `{{AGENT_RULES_FILE}}` | the agent ground-rules file the harness loads; attended-only (GAL-D13) | `CLAUDE.md` |
+| `{{AGENT_RULES_FILE}}` | the agent ground-rules file the harness loads; attended-only (GAL-D13) | `AGENTS.md` |
 | `{{PRODUCT_INVARIANTS}}` | the product's hard invariants, reviewed first | see the reference governance doc |
 | `{{LOCK_STALE_MINUTES}}` | lock age at which a steal is permitted | `50` |
 | `{{LIVENESS_GRACE_MINUTES}}` | grace past timeout before indeterminate | `10` |
@@ -46,7 +44,8 @@ defaults stated here.
   `{{SP:3:RECEIPTS_DIR}}` via the gate, the project state file, the agent
   ground-rules file, and `{{SP:8:LEDGER_PATH}}` append-only.
 - **Instruction files are attended-only** (GAL-D13). This protocol file,
-  `{{AGENT_RULES_FILE}}` and the harness settings are never edited by an
+  `{{AGENT_RULES_FILE}}`, `{{SP:1:LOOP_HOME}}/agent-profiles.json`,
+  `{{SP:1:LOOP_HOME}}/seats.json` and the harness settings are never edited by an
   unattended run. An owed amendment is parked in the cursor's
   `pending_bookkeeping` and in `{{SP:8:DEC_QUEUE_PATH}}` until the supervisor
   lands it in a session with the operator present, on a branch that merges under
@@ -194,16 +193,20 @@ the state becomes what 9a determines.
 
 ## Step 2: Setup gate
 
-Confirm `{{SP:5:AGENT_BIN}}` resolves under the execution profile.
+Take the seat: the entry of `{{SP:1:LOOP_HOME}}/seats.json` with the lowest
+`order`. Confirm it can be dispatched, under the execution profile, with
+`pwsh -NoProfile -Command "& ./scripts/seat-dispatch.ps1 -Action Check -Seat <seat>"`.
+Exit 0 means the profiles and seats are valid and the seat image and that seat's
+home are on this machine.
 
-If it does not, and `state` is `dispatched`, `indeterminate` or `hold-pending`,
-keep the state: harvest, review, gate and merge need no agent binary. Record the
-reason in `last_tick_result`, continue at step 3, and skip 8b to 8f this tick.
+If it does not exit 0, and `state` is `dispatched`, `indeterminate` or
+`hold-pending`, keep the state: harvest, review, gate and merge need no seat.
+Record the reason in `last_tick_result`, continue at step 3, and skip 8b to 8f this tick.
 Otherwise set `state: setup-pending` with the reason and go to step 9: 9a writes
 the cursor, 9b releases the lock, and the report is one quiet line. Do not
 attempt to fix the environment.
 
-If it resolves and `state` is `setup-pending`, set `state: idle` and continue;
+If it exits 0 and `state` is `setup-pending`, set `state: idle` and continue;
 9a writes the fresh determination (GAL-D40).
 
 ---
@@ -224,7 +227,23 @@ agent or loop publishes about itself.
 3d. If the status is terminal, or 3g found the job dead by boot, or the job is
 `indeterminate` and `{{SP:8:LEDGER_PATH}}` on `{{SP:1:MAIN}}` holds an entry that
 names its job id as resolved by the operator, harvest: note exit code (null for a
-dead or resolved job), duration, and the branch tip. Go to step 4.
+dead or resolved job), duration, and the branch tip.
+
+The agent's commits are still in the packet's work volume. Bring them back first,
+from the cursor's `worktree`:
+
+```
+pwsh -NoProfile -Command "& ./scripts/seat-container.ps1 -Action Return -Packet <id> -Image <image in seats.json> -Branch <branch> -DispatchTip <branch_tip_at_dispatch>"
+```
+
+Exit 0 moves the packet branch to the delivered tip, or leaves it where it was
+when the agent committed nothing. If the branch has already moved past
+`branch_tip_at_dispatch`, an earlier tick did this: do not run it again. Exit 90
+means the returned work was refused and the branch did not move: park the message
+and treat the packet as rejected. Then remove that worktree, which is detached and
+holds nothing of the agent's, and create it again on the packet branch with
+`git worktree add <worktree> <branch>`, so steps 4 to 6 work on the delivered tip.
+Go to step 4.
 
 3e. If the status is not terminal, apply 3g first. If the job is not dead by boot
 and elapsed time is less than `{{SP:5:AGENT_TIMEOUT_MS}}` plus
@@ -235,8 +254,9 @@ in the job's output log while the record is still non-terminal means **wait**,
 never harvest (GAL-D14): the process may still be resident, and tearing down its
 worktree would race a live agent.
 3f. If the status is not terminal and elapsed time exceeds that bound, the job is
-**indeterminate**. It is neither running nor finished. Harvest whatever is on disk:
-branch commits, any receipt, any stop-event log. Record the job id. Park the
+**indeterminate**. It is neither running nor finished. Do not run `Return`: the
+work stays in its volume, where a later harvest finds it. Preserve any
+stop-event log. Record the job id. Park the
 orphaning in `{{SP:8:DEC_QUEUE_PATH}}`. **Do not dispatch a second agent against
 the same packet** until a terminal status appears or the operator resolves it.
 Corroborating signals (branch-tip mtime, commit timestamps) may inform the report
@@ -437,13 +457,16 @@ determination fresh.
 `{{SP:1:LOOP_HOME}}/packets/<id>.md` already exists on `{{SP:1:MAIN}}`, an
 attended session wrote it: use it as written. Otherwise write it from
 `{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md` into `{{SP:1:LOOP_HOME}}/packets/<id>.md`.
-Cut the branch from `{{SP:1:MAIN}}`. Create `.worktrees/agent-<id>` on it. Commit
-the bookkeeping from step 7, plus the packet file when this step wrote it, as the
-first commit on the branch, authored as `{{PM_IDENTITY}}`. When there is nothing
-to commit, the branch starts at `{{SP:1:MAIN}}`.
+Create `.worktrees/agent-<id>` detached at `{{SP:1:MAIN}}` with
+`git worktree add --detach`. Commit the bookkeeping from step 7 there, plus the
+packet file when this step wrote it, as one commit authored as
+`{{PM_IDENTITY}}`. Then cut the branch at that commit with
+`git branch <branch> <sha>`. When there is nothing to commit, the branch starts at
+`{{SP:1:MAIN}}`. The worktree stays detached, because work cannot be returned to
+a branch that is checked out.
 
 The packet file is checked before the branch is cut, and the branch is cut only
-if the packet passes all four checks. A packet that fails one is not cut; the
+if the packet passes all five checks. A packet that fails one is not cut; the
 reason parks in `{{SP:8:DEC_QUEUE_PATH}}` and the tick continues.
 
 - **Probe at writing time (GAL-D22, GAL-D37).** Every path, construct and set the
@@ -459,31 +482,39 @@ reason parks in `{{SP:8:DEC_QUEUE_PATH}}` and the tick continues.
 - **Category bar and capabilities removed (GAL-D26, GAL-D36).** Both sections
   are filled. A section that is empty or still holds template text refuses the
   cut.
+- **Setting and grant (GAL-D46).** The **Setting** line is `normal`, or `hard` when
+  the change is one you would give your strongest coder. The **Grant** line lists
+  only what this packet needs, as `{{SP:1:LOOP_HOME}}/agent-dispatch.md` describes.
 
 8c. **Tool coverage check (GAL-D11).** For every REQUIRED acceptance criterion in
-the packet, confirm it is achievable with `{{SP:5:AGENT_TOOL_GRANT}}`. If not,
-either extend the grant for this dispatch or demote the criterion. Do not rely on
-a fallback clause to absorb the gap. Note that a grant can still be refused by an
+the packet, confirm it is achievable with the packet's **Grant** line and the base
+grant. If not, either extend that line for this dispatch or demote the criterion.
+Do not rely on a fallback clause to absorb the gap. Note that a grant can still be refused by an
 approval layer with no human present; if the criterion depends on such a tool,
 verify the capability before dispatching rather than assuming.
 
-8d. Dispatch via `{{SP:4:EXEC_START}}`:
+8d. From the worktree of 8b, give the packet its work volume:
 
 ```
-program:     {{SP:5:AGENT_BIN}}
+pwsh -NoProfile -Command "& ./scripts/seat-container.ps1 -Action Provision -Packet <id> -Image <image in seats.json> -Branch <branch> -DispatchTip <branch tip>"
+```
+
+Then dispatch via `{{SP:4:EXEC_START}}`:
+
+```
+program:     pwsh
 cwd:         {{SP:1:REPO_ROOT}}\.worktrees\agent-<id>
-credential:  {{SP:5:AGENT_CREDENTIAL}}
 timeout_ms:  {{SP:5:AGENT_TIMEOUT_MS}}
 args:        see {{SP:1:LOOP_HOME}}/agent-dispatch.md
 ```
 
-The prompt names the packet file in the working directory and the agent
-ground-rules file, and instructs commit-as-you-go. Output format is streaming so a
-killed agent leaves a partial trail. The credential is a reference the runtime
-resolves; it never appears in arguments or logs.
+`seat-dispatch.ps1` builds the agent's command from the packet, the seat of step 2
+and its profile. Never write an agent's arguments yourself. No credential is
+passed: the login is in the seat's own home. A refusal, exit 90 or 93, parks with
+its message (GAL-D46).
 
-8e. **Re-read the cursor immediately before the dispatch call.** Abort if lock
-ownership or `merge_hold` changed.
+8e. **Re-read the cursor immediately before the `{{SP:4:EXEC_START}}` call.**
+Abort if lock ownership or `merge_hold` changed.
 
 8f. Write to the cursor: `state: dispatched`, `current_packet`, `current_unit`
 (from the packet's **Plan unit** line, null for none), `job_id`, `branch`,

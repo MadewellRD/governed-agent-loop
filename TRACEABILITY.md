@@ -69,4 +69,5 @@ A new ledger entry lands with its row in the same change.
 | GAL-D43 | `prompts/gatekeeper.prompt.md` | its owner has probably crashed, and only a supervisor run can steal the lock | operative |  |
 | GAL-D44 | `protocol/pm-tick.md` | Plan unit status is never carried | operative |  |
 | GAL-D45 | `protocol/pm-tick.md` | Step 0: Prompt pin | operative |  |
+| GAL-D46 | `prompts/agent-dispatch.md` | Both profiles carry the same fields | operative |  |
 | GAL-D53 | `scripts/seat-container.template.ps1` | Runs coding seats, and the gate over their work, in locked-down containers | operative |  |

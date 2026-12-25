@@ -194,6 +194,8 @@ foreach ($entry in @($manifest.entries)) {
         $pinsTarget = $target
     } elseif ($entry.kind -eq 'plan') {
         Write-Line "   note $target is seeded by the setup skill from the project's registry; this script does not write it"
+    } elseif ($entry.kind -eq 'seats') {
+        Write-Line "   note $target is written by the setup skill from swap point 5; this script does not write it"
     } else {
         Exit-Setup "kit-manifest.json entry of kind '$($entry.kind)' has no kit file and is not one this script generates"
     }

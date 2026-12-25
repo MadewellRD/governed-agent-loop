@@ -69,13 +69,14 @@ You need all of these. Most first installs stall on the third and fourth.
    The reference uses nMCP (`execute_start`) running as a Windows service
    account. It must be able to run `git`, `pwsh` and your gate unattended, as
    that account, with no prompt.
-4. **Two credential references, not values.** One the coding agent uses, and a
-   different one the supervisor uses to push (GAL-D18). Each is a name like
-   `nmcp://secret/<name>` that the substrate resolves. A raw token never goes
-   into a prompt, script, cursor or chat.
-5. **A coding agent CLI** the substrate can run headless (the reference uses
-   `claude -p`), with a tool allowlist that includes your gate command, so the
-   agent can test its own work (rule 8).
+4. **A credential reference, not a value,** that the supervisor uses to push
+   (GAL-D18). It is a name like `nmcp://secret/<name>` that the substrate
+   resolves. A raw token never goes into a prompt, script, cursor or chat.
+5. **At least one coding seat, and Docker.** A seat is a paid login to Codex or
+   Antigravity (Gemini) that the loop hands packets to. It runs in a locked-down
+   container on the machine that holds the repository, and you log it in once,
+   inside that container. A second seat from the same vendor is allowed only when
+   you record that the vendor's terms permit it.
 6. **Claude scheduled tasks** on your account, and a decision about which model
    each of the six tasks uses. You name the models; the setup never picks them.
 7. **PowerShell 7 and git** on the machine that holds the repository.
@@ -101,13 +102,14 @@ defaults are fine for a first loop. The ones only you can answer:
 
 - the name of your main branch;
 - the exact gate commands, and which are blocking versus advisory;
-- the execution substrate, the account it runs as, and both credential reference
-  names;
-- the agent binary, its tool allowlist, its timeout, and its model;
+- the execution substrate, the account it runs as, and the credential reference
+  name;
+- the coding seats and their order, the model and effort each one uses for normal
+  and for hard packets, the commands your packets usually need, and the timeout;
 - your time zone and the model for each of the six tasks;
 - anything the gate needs exactly one of, such as a test database or a port;
-- your project's hard invariants and the file that holds your agent rules (for
-  example `CLAUDE.md`).
+- your project's hard invariants and the file that holds your agent rules (`AGENTS.md`
+  unless you say otherwise).
 
 ### 3. The skill resolves the prompts
 
