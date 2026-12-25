@@ -19,7 +19,10 @@ BeforeAll {
       $dst = Join-Path $kit $f
       $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)
       $text = [System.IO.File]::ReadAllText((Join-Path $root $f))
-      if ($f -ne 'kit-manifest.json') { $text = [regex]::Replace($text, '\{\{(?!NNN\}\}|1\}\})[A-Z_:0-9]+\}\}', 'resolved') }
+      if ($f -ne 'kit-manifest.json') {
+        $text = $text.Replace('{{SP:2:GATE_CMD}}', 'pwsh -NoProfile -Command ./scripts/gate.ps1')
+        $text = [regex]::Replace($text, '\{\{(?!NNN\}\}|1\}\})[A-Z_:0-9]+\}\}', 'resolved')
+      }
       [System.IO.File]::WriteAllText($dst, $text)
     }
     return $kit
@@ -35,6 +38,19 @@ BeforeAll {
     & git -C $repo @gitId commit -q -m 'initial' 2>$null
     & git -C $repo switch -q -c work 2>$null
     return $repo
+  }
+
+  # Files committed on main, with HEAD back on the side branch.
+  function Add-ToMain([string] $Repo, [hashtable] $Files) {
+    & git -C $Repo switch -q main 2>$null
+    foreach ($f in $Files.Keys) {
+      $path = Join-Path $Repo $f
+      $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path)
+      [System.IO.File]::WriteAllText($path, $Files[$f])
+    }
+    & git -C $Repo add -A 2>$null
+    & git -C $Repo @gitId commit -q -m 'rules' 2>$null
+    & git -C $Repo switch -q work 2>$null
   }
 
   function Invoke-Setup([string] $Repo, [string] $Kit) {
@@ -106,6 +122,13 @@ Describe 'setup-loop on a scratch repository' {
     (Get-Git $repo @('worktree', 'list', '--porcelain')).Out -join "`n" | Should -Not -Match 'arm-gal'
   }
 
+  It 'places one rules file, and a CLAUDE.md that only imports it (SEAT-002)' {
+    (Get-Git $repo @('show', 'ops/arm-gal:CLAUDE.md')).Out -join "`n" | Should -BeExactly '@AGENTS.md'
+    $rules = (Get-Git $repo @('show', 'ops/arm-gal:AGENTS.md')).Out -join "`n"
+    $rules | Should -Match '## Hard invariants'
+    $rules | Should -Not -Match '\{\{'
+  }
+
   It 'pins the tick prompt on the arming branch, and the armed pin verifies (GAL-D45)' {
     $pinned = (Get-Git $repo @('show', 'ops/arm-gal:ops/pm/prompts/tick.prompt.md')).Out
     $pinned[-1] | Should -Match '^PROMPT PIN: [0-9a-f]{64}$'
@@ -165,6 +188,48 @@ Describe 'setup-loop preconditions' {
     $r.Exit | Should -Be 1
     $r.Output | Should -Match 'not a registered worktree'
     @((Get-Git $repo @('branch', '--list', 'ops/pm-loop')).Out) -join '' | Should -BeNullOrEmpty
+  }
+
+  It 'stops and asks when the target has <Case> (SEAT-002, negative control)' -ForEach @(
+    @{ Case = 'a CLAUDE.md of its own'; Files = @{ 'CLAUDE.md' = "Use tabs.`n" }; Say = 'Ask the operator' }
+    @{ Case = 'an import with more rules under it'; Files = @{ 'CLAUDE.md' = "@AGENTS.md`nUse tabs.`n" }; Say = 'Ask the operator' }
+    @{ Case = 'rules under .claude'; Files = @{ '.claude/CLAUDE.md' = "Use tabs.`n" }; Say = 'Ask the operator' }
+    @{ Case = 'a rules file in another case'; Files = @{ 'Agents.md' = "Use tabs.`n" }; Say = 'rename it to AGENTS.md' }
+    @{ Case = 'a rules file that an agent CLI would cut off'; Files = @{ 'AGENTS.md' = 'x' * 24000 }; Say = 'keep it under 24000' }
+  ) {
+    $repo = New-ScratchRepo
+    Add-ToMain $repo $Files
+    $r = Invoke-Setup $repo (New-ResolvedKit)
+    $r.Exit | Should -Be 1
+    ($r.Output -replace '\s+', ' ') | Should -Match $Say
+    @((Get-Git $repo @('branch', '--list', 'ops/pm-loop', 'ops/arm-gal')).Out) -join '' | Should -BeNullOrEmpty
+  }
+
+  It 'refuses a seat script that carries another project''s <Name> (negative control)' -ForEach @(
+    @{ Name = 'gate command'; File = 'prompts/agent-rules.md'; Old = './scripts/gate.ps1'; New = './scripts/check.ps1'; Say = 'GateCommand' }
+    @{ Name = 'main branch'; File = 'scripts/seats.template.ps1'; Old = "`$MainBranch = 'main'"; New = "`$MainBranch = 'trunk'"; Say = 'MainBranch' }
+    @{ Name = 'container folder'; File = 'scripts/seat-container.template.ps1'; Old = "'ops/pm/container'"; New = "'ops/gal/container'"; Say = 'ContainerDir' }
+    @{ Name = 'project label'; File = 'scripts/seat-dispatch.template.ps1'; Old = "`$Project = 'gal'"; New = "`$Project = 'demo'"; Say = 'disagree on' }
+  ) {
+    $repo = New-ScratchRepo
+    $kit = New-ResolvedKit
+    $path = Join-Path $kit $File
+    $text = [System.IO.File]::ReadAllText($path)
+    $text.Contains($Old) | Should -BeTrue
+    [System.IO.File]::WriteAllText($path, $text.Replace($Old, $New))
+    $r = Invoke-Setup $repo $kit
+    $r.Exit | Should -Be 1
+    ($r.Output -replace '\s+', ' ') | Should -Match $Say
+    @((Get-Git $repo @('branch', '--list', 'ops/pm-loop', 'ops/arm-gal')).Out) -join '' | Should -BeNullOrEmpty
+  }
+
+  It 'keeps a rules file the target already has, and an import that is already right' {
+    $repo = New-ScratchRepo
+    Add-ToMain $repo @{ 'AGENTS.md' = "Use tabs.`n"; 'CLAUDE.md' = "@AGENTS.md`n" }
+    $r = Invoke-Setup $repo (New-ResolvedKit)
+    $r.Exit | Should -Be 0 -Because $r.Output
+    (Get-Git $repo @('show', 'ops/arm-gal:AGENTS.md')).Out -join "`n" | Should -BeExactly 'Use tabs.'
+    (Get-Git $repo @('diff', '--name-only', 'main', 'ops/arm-gal', '--', 'AGENTS.md', 'CLAUDE.md')).Out -join ',' | Should -BeNullOrEmpty
   }
 
   It 'has zero PSScriptAnalyzer findings at Warning severity (AC-P03-8)' {

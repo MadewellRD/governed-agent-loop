@@ -153,7 +153,7 @@ default is never used. A seat's login lives in its own Docker volume and is made
 the operator inside the seat container. No token is passed at dispatch, so the only
 credential reference left is the one for publishing to a remote. A second seat of
 the same vendor needs a ledger entry in your project that says the vendor's terms
-permit it.
+permit it (GAL-D52).
 
 **Grant.** Scope the commands to what the packet actually needs, on its **Grant**
 line. Then check, before dispatching, that every required acceptance criterion is

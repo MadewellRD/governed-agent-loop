@@ -2,7 +2,7 @@
 .SYNOPSIS
   Says what a coding seat's ended job proves, whether a seat can work now, which
   seat comes next, and saves unfinished work (GAL-D48 to GAL-D50, SEAT-013,
-  SEAT-015, SEAT-016, SEAT-023, SEAT-024, SEAT-030 to SEAT-034, SEAT-040,
+  SEAT-011, SEAT-015, SEAT-016, SEAT-023, SEAT-024, SEAT-030 to SEAT-034, SEAT-040,
   SEAT-042, SEAT-045, SEAT-051 to SEAT-055, SEAT-102, SEAT-103 and SEAT-105).
 
 .DESCRIPTION
@@ -25,6 +25,10 @@
                  refs/gal/checkpoint/<packet>/<run> in the packet's work volume.
     -Wake        Says what the cursor's wake_at means now: due, later, none or
                  unreadable (SEAT-053). Reads nothing but the cursor.
+    -Homes       Reads back, for every seat, whether its home volume exists and
+                 which containers mount it. private is true only when every home
+                 exists and nothing but the seat's own container mounts it
+                 (SEAT-011). Reads no file in a home.
 
   Text that an agent or a model wrote is never evidence. The outcomes rest on the
   error code and the limit windows in the Codex session file of this job's own
@@ -45,6 +49,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Select')] [switch] $Select,
     [Parameter(Mandatory, ParameterSetName = 'Checkpoint')] [switch] $Checkpoint,
     [Parameter(Mandatory, ParameterSetName = 'Wake')] [switch] $Wake,
+    [Parameter(Mandatory, ParameterSetName = 'Homes')] [switch] $Homes,
 
     [Parameter(Mandatory, ParameterSetName = 'Classify')]
     [Parameter(Mandatory, ParameterSetName = 'Checkpoint')]
@@ -373,6 +378,25 @@ if ($Checkpoint) {
     if ($m.Success) { Write-Result ([ordered]@{ checkpoint_ref = $m.Groups[1].Value; commit = $m.Groups[2].Value }) }
     if ($r.Said -cnotmatch 'nothing unfinished') { Stop-Seats $ExitEngine "seat-container did not say what it saved: $($r.Said)" }
     Write-Result ([ordered]@{ checkpoint_ref = $null; commit = $null })
+}
+
+# ---------------------------------------------------------------------------
+# -Homes
+# ---------------------------------------------------------------------------
+function Invoke-Docker([string[]] $DockerArgs) {
+    $ErrorActionPreference = 'Continue'
+    $out = @(& docker @DockerArgs 2>$null | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { Stop-Seats $ExitEngine "docker $($DockerArgs[0]) exited $LASTEXITCODE" }
+    return , $out
+}
+if ($Homes) {
+    $volumes = Invoke-Docker @('volume', 'ls', '--quiet')
+    $rows = @(foreach ($s in (Read-Config 'seats').seats | Sort-Object -Property order) {
+            $by = @((Invoke-Docker @('ps', '--all', '--filter', "volume=$($s.home)", '--format', 'json')) | Where-Object { $_ } | ForEach-Object { ($_ | ConvertFrom-Json).Names })
+            $exists = $volumes -ccontains $s.home
+            [ordered]@{ seat = $s.id; home = $s.home; exists = $exists; mounted_by = $by; private = $exists -and @($by | Where-Object { $_ -cne "gal-seat-$($s.id)-lock" }).Count -eq 0 }
+        })
+    Write-Result ([ordered]@{ private = @($rows | Where-Object { -not $_.private }).Count -eq 0; homes = $rows })
 }
 
 $cursorObject = Read-Cursor

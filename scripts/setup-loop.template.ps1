@@ -14,8 +14,9 @@
   2. Creates the arming branch from main in a temporary worktree, writes every
      file the manifest places on main (the kit files, the ledger with a heading
      for the project's own entries, the empty decision queue, the receipts
-     directory, the pinned tick prompt and its pins file (GAL-D45) and the
-     .gitignore lines), commits them as the supervisor
+     directory, the pinned tick prompt and its pins file (GAL-D45), the rules
+     file AGENTS.md with a CLAUDE.md that only imports it, and the .gitignore
+     lines), commits them as the supervisor
      identity, and removes the temporary worktree. The arming branch is not
      merged: the operator merges it through the project's own gate.
 
@@ -171,6 +172,8 @@ $receiptsTarget = $null
 $cursorTarget = $null
 $pinnedTarget = $null
 $pinsTarget = $null
+$rules = $null
+$importTarget = $null
 foreach ($entry in @($manifest.entries)) {
     if ($entry.branch -eq 'cursor') {
         if ($entry.kind -ne 'cursor') { Exit-Setup "kit-manifest.json places a '$($entry.kind)' entry on the cursor branch; only the cursor lives there" }
@@ -184,6 +187,7 @@ foreach ($entry in @($manifest.entries)) {
         $source = Join-Path -Path $kitPath -ChildPath $entry.kit
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { Exit-Setup "kit file '$($entry.kit)' is missing from $kitPath" }
         $copies.Add([pscustomobject]@{ Kit = $entry.kit; Source = $source; Target = $target; Kind = $entry.kind })
+        if ($entry.kind -eq 'rules') { $rules = $copies[$copies.Count - 1] }
     } elseif ($entry.kind -eq 'queue') {
         $queueTarget = $target
     } elseif ($entry.kind -eq 'receipts') {
@@ -192,6 +196,8 @@ foreach ($entry in @($manifest.entries)) {
         $pinnedTarget = $target
     } elseif ($entry.kind -eq 'prompt-pins') {
         $pinsTarget = $target
+    } elseif ($entry.kind -eq 'rules-import') {
+        $importTarget = $target
     } elseif ($entry.kind -eq 'plan') {
         Write-Line "   note $target is seeded by the setup skill from the project's registry; this script does not write it"
     } elseif ($entry.kind -eq 'seats') {
@@ -204,6 +210,7 @@ if ($null -eq $cursorTarget) { Exit-Setup 'kit-manifest.json declares no cursor 
 if ($null -eq $queueTarget) { Exit-Setup 'kit-manifest.json declares no decision queue entry' }
 if ($null -eq $receiptsTarget) { Exit-Setup 'kit-manifest.json declares no receipts entry' }
 if ($null -eq $pinnedTarget -or $null -eq $pinsTarget) { Exit-Setup 'kit-manifest.json must declare both the pinned tick prompt and the prompt pins file (GAL-D45)' }
+if ($null -eq $rules -or $null -eq $importTarget) { Exit-Setup 'kit-manifest.json must declare both the rules file and the file that imports it' }
 $pinScript = Join-Path -Path $kitPath -ChildPath 'scripts/prompt-pin.template.ps1'
 $tickSource = Join-Path -Path $kitPath -ChildPath 'prompts/tick.prompt.md'
 foreach ($f in @($pinScript, $tickSource)) {
@@ -230,6 +237,60 @@ if ($unresolved.Count -gt 0) {
     Exit-Setup "unresolved placeholders in the kit; resolve them (setup skill step 2) and re-run: $(@($unresolved | Sort-Object -Unique) -join '; ')"
 }
 Write-Line "   ok   $($copies.Count) kit files to place on main, no unresolved placeholders"
+
+# The seat scripts carry the target's own values as parameter defaults, because
+# the tick calls them without repeating those values. A default left at the
+# kit's value would run against the wrong branch, or refuse a coding agent the
+# gate its own rules tell it to run.
+$gateLine = [regex]::Match([System.IO.File]::ReadAllText($rules.Source), 'The gate is `([^`]+)`')
+if (-not $gateLine.Success) { Exit-Setup "$($rules.Kit) does not name the gate command in the kit's own words: The gate is, then the command in backticks" }
+$loopDir = $LoopHome.TrimEnd('/')
+$expected = @{
+    MainBranch   = $MainBranch
+    LoopHome     = $loopDir
+    ContainerDir = "$loopDir/container"
+    Cursor       = "$($WorktreePath.TrimEnd('/'))/$cursorTarget"
+    ReceiptsDir  = $ReceiptsDir.TrimEnd('/')
+    LedgerPath   = $LedgerPath
+    GateCommand  = $gateLine.Groups[1].Value
+}
+$stale = [System.Collections.Generic.List[string]]::new()
+$labels = [System.Collections.Generic.List[string]]::new()
+foreach ($c in @($copies | Where-Object { $_.Kit -clike 'scripts/seat*' })) {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($c.Source, [ref] $null, [ref] $null)
+    if ($null -eq $ast.ParamBlock) { Exit-Setup "$($c.Kit) has no parameters; it is not the kit's script" }
+    foreach ($p in $ast.ParamBlock.Parameters) {
+        if ($p.DefaultValue -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { continue }
+        $name = $p.Name.VariablePath.UserPath
+        $value = $p.DefaultValue.Value.TrimEnd('/')
+        if ($name -ceq 'Project') { $labels.Add($value) }
+        if ($expected.ContainsKey($name) -and $value -cne $expected[$name]) { $stale.Add("$($c.Kit) has `$$name = '$value', and this project needs '$($expected[$name])'") }
+    }
+}
+if (@($labels | Sort-Object -Unique -CaseSensitive).Count -gt 1) { $stale.Add("the seat scripts disagree on `$Project: $($labels -join ', ')") }
+if ($stale.Count -gt 0) { Exit-Setup "a seat script still has another project's default; set it in the resolved copy (setup skill step 2) and re-run: $($stale -join '; ')" }
+Write-Line "   ok   the seat scripts carry this project's values"
+
+# One rules file (SEATROT SEAT-002). A second one would tell the supervisor and
+# the coding agents different things, so an existing CLAUDE.md is the operator's
+# to settle, and names that differ only in case would be one file on Windows.
+$import = "@$($rules.Target)"
+$rulesLimit = 24000
+foreach ($name in (Invoke-Git -GitArgs @('ls-tree', '--name-only', "refs/heads/$MainBranch")).Out) {
+    foreach ($want in @($rules.Target, $importTarget)) {
+        if ($name -ieq $want -and $name -cne $want) { Exit-Setup "'$MainBranch' has $name; rename it to $want before setup" }
+    }
+}
+foreach ($own in @($importTarget, ".claude/$importTarget")) {
+    if (-not (Test-OnMain $own)) { continue }
+    $text = ((Invoke-Git -GitArgs @('show', "refs/heads/${MainBranch}:$own")).Out -join "`n").Trim()
+    if ($own -cne $importTarget -or $text -cne $import) {
+        Exit-Setup "'$MainBranch' already has $own with rules of its own. Ask the operator: move its text to $($rules.Target), delete $own, merge that, then run setup again. Setup writes $importTarget itself, holding only $import"
+    }
+}
+$rulesBytes = if (Test-OnMain $rules.Target) { [long](Invoke-Git -GitArgs @('cat-file', '-s', "refs/heads/${MainBranch}:$($rules.Target)")).Out[0] } else { (Get-Item -LiteralPath $rules.Source).Length }
+if ($rulesBytes -ge $rulesLimit) { Exit-Setup "$($rules.Target) would hold $rulesBytes bytes; keep it under $rulesLimit, because an agent CLI cuts it off there" }
+Write-Line "   ok   one rules file, $($rules.Target), $rulesBytes bytes"
 
 # Worktree paths: a path that exists but is not a registered worktree is a
 # refusal, never an overwrite.
@@ -324,6 +385,7 @@ if ($armBranchExists) {
     $null = Invoke-Git -GitArgs @('worktree', 'add', '-b', $ArmBranch, $armAbs, $MainBranch)
     try {
         foreach ($c in $copies) {
+            if ($c.Kind -eq 'rules' -and (Test-OnMain $c.Target)) { Write-Line "   note $($c.Target) is already on $MainBranch; left as it is. Compare it with $($c.Source) and add what it lacks"; continue }
             if (Test-OnMain $c.Target) { Write-Line "   skip $($c.Target) is already on $MainBranch; left as it is"; continue }
             $dst = Join-Path -Path $armAbs -ChildPath $c.Target
             $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)
@@ -334,6 +396,13 @@ if ($armBranchExists) {
                 Copy-Item -LiteralPath $c.Source -Destination $dst
             }
             Write-Line "   ok   $($c.Kit) to $($c.Target)"
+        }
+
+        if (Test-OnMain $importTarget) {
+            Write-Line "   skip $importTarget already imports $($rules.Target)"
+        } else {
+            [System.IO.File]::WriteAllText((Join-Path -Path $armAbs -ChildPath $importTarget), "$import`n", [System.Text.UTF8Encoding]::new($false))
+            Write-Line "   ok   $importTarget, holding only $import"
         }
 
         if (Test-OnMain $queueTarget) {

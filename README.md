@@ -163,13 +163,14 @@ queue is append-only intake and closure lives only in the ledger.
 | `docs/QUICKSTART.md` | The operator guide: prerequisites, first install, a normal day, stopping and recovering. Read this first. |
 | `docs/METHOD.md` | Why each piece exists, in full. The reasoning the rest assumes. |
 | `docs/FAILURE-LOG.md` | The incidents that produced each rule, with dates and hashes. |
-| `docs/specs/SEAT-ROTATION.md` | The frozen spec for rotating Codex and Gemini coding seats under a Claude PM. Planned work, not yet in the kit. |
+| `docs/specs/SEAT-ROTATION.md` | The frozen spec for rotating Codex and Gemini coding seats under a Claude PM. Everything but the live drill and the scoreboard is in the kit. |
 | `docs/DECISIONS.md` | The portable decisions, generalized from the reference implementation. |
 | `protocol/pm-tick.md` | The supervisor protocol, step by step. The protocol of record. |
 | `protocol/packet-TEMPLATE.md` | The unit of work: scope, criteria, invariants, tests, branch. |
 | `protocol/loop-state.schema.json` | The cursor. One mutable record of where the loop is. |
 | `protocol/gate-receipt.schema.json` | The evidence contract, v2 self-attesting. |
 | `protocol/review.schema.json` | A review as a record: who reviewed which tip, and what became of each finding. |
+| `prompts/agent-rules.md` | The rules file setup places as `AGENTS.md`. Every coding agent reads it, and so does the supervisor. |
 | `prompts/` | The six stored prompts: gatekeeper, supervisor, decision session, both watchdogs, status. |
 | `scripts/gate.template.ps1` | The gate skeleton. The binding rule is the load-bearing part. |
 | `scripts/setup-loop.template.ps1` | Arming: tool paths, credentials, execution profile, policy. |
@@ -180,7 +181,7 @@ queue is append-only intake and closure lives only in the ledger.
 | `protocol/agent-profiles.json` | How each agent vendor is launched, restricted and read. Same fields for every vendor (GAL-D46). |
 | `protocol/seats.schema.json` | The seat pool: which logins the loop may use, in what order, at which model and effort. |
 | `scripts/seat-dispatch.template.ps1` | Builds the exact agent command from the packet, the seat and its profile, and refuses unsafe settings. |
-| `scripts/seats.template.ps1` | Says what an ended job proves about its seat, which seat comes next and whether it can work now, saves unfinished work, and reads the wake-up time (GAL-D48 to GAL-D50). |
+| `scripts/seats.template.ps1` | Says what an ended job proves about its seat, which seat comes next and whether it can work now, saves unfinished work, reads the wake-up time, and checks that each login is mounted only by its own seat (GAL-D48 to GAL-D50). |
 | `scripts/seat-container.template.ps1` | Runs that command in a locked-down container and brings the commits back (GAL-D53). |
 | `protocol/status-snapshot.schema.json` | The snapshot contract the page renders and the validator enforces. |
 | `status/build-status.template.html` | The build-status page: fixed renderer over the snapshot, investor first. The status task republishes it with a new snapshot beside it; it never writes HTML. |

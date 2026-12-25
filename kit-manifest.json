@@ -5,6 +5,8 @@
     { "kit": "protocol/pm-tick.md", "target": "{{SP:1:LOOP_HOME}}/pm-tick.md", "branch": "main", "kind": "instruction" },
     { "kit": "protocol/packet-TEMPLATE.md", "target": "{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md", "branch": "main", "kind": "instruction" },
     { "kit": "prompts/agent-dispatch.md", "target": "{{SP:1:LOOP_HOME}}/agent-dispatch.md", "branch": "main", "kind": "instruction" },
+    { "kit": "prompts/agent-rules.md", "target": "AGENTS.md", "branch": "main", "kind": "rules", "note": "The one rules file every agent reads. Kept as it is when the target already has one." },
+    { "kit": null, "target": "CLAUDE.md", "branch": "main", "kind": "rules-import", "note": "One line, @AGENTS.md, so Claude reads the same rules. setup-loop stops when the target has a CLAUDE.md of its own." },
     { "kit": "protocol/agent-profiles.json", "target": "{{SP:1:LOOP_HOME}}/agent-profiles.json", "branch": "main", "kind": "instruction" },
     { "kit": "protocol/agent-profiles.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/agent-profiles.schema.json", "branch": "main", "kind": "schema" },
     { "kit": "protocol/seats.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/seats.schema.json", "branch": "main", "kind": "schema" },

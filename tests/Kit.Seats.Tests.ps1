@@ -396,6 +396,54 @@ Describe 'Seat choice (SEAT-023, SEAT-024, SEAT-105)' {
   }
 }
 
+Describe 'The seat homes (SEAT-011)' {
+
+  BeforeAll {
+    # A stand-in for docker: the volumes that exist, and who mounts each.
+    $shim = Join-Path $TestDrive 'docker-shim'
+    $null = New-Item -ItemType Directory -Path $shim
+    [System.IO.File]::WriteAllText((Join-Path $shim 'docker.ps1'), @'
+$state = $env:GAL_TEST_DOCKER | ConvertFrom-Json -AsHashtable
+if ($state.down) { exit 1 }
+if ($args[0] -ceq 'volume') { $state.volumes; exit 0 }
+$name = ($args | Where-Object { "$_".StartsWith('volume=') }).Substring(7)
+foreach ($m in @($state.mounts[$name])) { if ($m) { ConvertTo-Json -Compress @{ Names = $m } } }
+exit 0
+'@)
+    function Read-Homes([hashtable] $State) {
+      $path = $env:PATH
+      $env:GAL_TEST_DOCKER = ConvertTo-Json -Compress -Depth 4 -InputObject $State
+      $env:PATH = $shim + [System.IO.Path]::PathSeparator + $path
+      try { return Invoke-Tool 'seats.ps1' (New-Idle) @{ Homes = $true } } finally { $env:PATH = $path; Remove-Item Env:GAL_TEST_DOCKER }
+    }
+    $all = @('gal-seat-codex-a', 'gal-seat-codex-b', 'gal-seat-gemini-a', 'other')
+  }
+
+  It 'reads back every home in order, each mounted by nothing or by its own seat' {
+    $r = Read-Homes @{ volumes = $all; mounts = @{ 'gal-seat-codex-a' = @('gal-seat-codex-a-lock') } }
+    $r.Exit | Should -Be 0
+    @($r.Json.homes.seat) | Should -Be @('codex-a', 'codex-b', 'gemini-a')
+    @($r.Json.homes[0].mounted_by) | Should -Be @('gal-seat-codex-a-lock')
+    $r.Json.private | Should -BeTrue
+  }
+
+  It 'is not private when <Case> (negative control)' -ForEach @(
+    @{ Case = 'a home is missing'; Volumes = @('gal-seat-codex-a', 'gal-seat-gemini-a'); Mounts = @{} }
+    @{ Case = 'another container mounts a home'; Volumes = $null; Mounts = @{ 'gal-seat-codex-b' = @('someone') } }
+    @{ Case = 'another seat mounts a home'; Volumes = $null; Mounts = @{ 'gal-seat-codex-b' = @('gal-seat-codex-a-lock') } }
+  ) {
+    $r = Read-Homes @{ volumes = $(if ($Volumes) { $Volumes } else { $all }); mounts = $Mounts }
+    $r.Exit | Should -Be 0
+    $r.Json.private | Should -BeFalse
+    $r.Json.homes[1].private | Should -BeFalse
+    $r.Json.homes[0].private | Should -BeTrue
+  }
+
+  It 'fails when the engine does not answer (negative control)' {
+    (Read-Homes @{ down = $true }).Exit | Should -Be 91
+  }
+}
+
 Describe 'The wake-up time (SEAT-053, SEAT-055)' {
 
   It 'says <Want> for <Label>' -ForEach @(
