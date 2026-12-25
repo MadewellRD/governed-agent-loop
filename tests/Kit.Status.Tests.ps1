@@ -3,8 +3,9 @@
 # the GAL-D41 cursor grammar, parked and cut units roll up and validate, a bad
 # window start fails before anything is written, plan unit status is derived
 # from receipts and the cursor without writing the plan (GAL-D44), each coding
-# seat shows its status, reset time and dated usage (SEAT-063), and the page
-# carries no reference project's text.
+# seat shows its status, reset time and dated usage (SEAT-063), the scoreboard is
+# counted from receipts and reviews on every branch (SEAT-080 to SEAT-084), and the
+# page carries no reference project's text.
 
 BeforeAll {
   $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -53,12 +54,13 @@ BeforeAll {
     [System.IO.File]::WriteAllText($p, $Text)
   }
   # Commit everything at a fixed time; returns the full sha.
-  function Save-Commit([string] $Repo, [string] $Subject, [DateTimeOffset] $At) {
+  function Save-Commit([string] $Repo, [string] $Subject, [DateTimeOffset] $At, [string] $Author) {
     $stamp = '@' + $At.ToUnixTimeSeconds() + ' +0000'
     $env:GIT_AUTHOR_DATE = $stamp; $env:GIT_COMMITTER_DATE = $stamp
     try {
       & git -C $Repo add -A 2>$null
-      & git -C $Repo @gitId commit -q --allow-empty -m $Subject 2>$null
+      $who = @(if ($Author) { '--author', "$Author <agent@example.invalid>" })
+      & git -C $Repo @gitId commit -q --allow-empty -m $Subject @who 2>$null
     } finally { Remove-Item Env:GIT_AUTHOR_DATE, Env:GIT_COMMITTER_DATE -ErrorAction SilentlyContinue }
     return (& git -C $Repo rev-parse HEAD)
   }
@@ -185,6 +187,7 @@ BeforeAll {
 
   function Invoke-Snapshot([string] $Repo, [string] $Kit, [string[]] $Extra = @()) {
     $outFile = Join-Path $TestDrive ('snap-' + [guid]::NewGuid().ToString('N') + '.json')
+    [System.IO.File]::WriteAllText("$outFile.repo", $Repo)   # the validator runs where the snapshot ran
     Push-Location $Repo
     try {
       $err = Join-Path $TestDrive ('err-' + [guid]::NewGuid().ToString('N'))
@@ -193,15 +196,19 @@ BeforeAll {
       return [pscustomobject]@{ Exit = $code; Out = $stdout; Err = ([System.IO.File]::ReadAllText($err)); File = $outFile }
     } finally { Pop-Location }
   }
-  function Invoke-Validate([string] $Kit, [string] $File) {
-    $o = & pwsh -NoProfile -File (Join-Path $Kit 'scripts/status-validate.template.ps1') -Snapshot $File -Schema (Join-Path $Kit 'protocol/status-snapshot.schema.json') 2>&1 | Out-String
-    return [pscustomobject]@{ Exit = $LASTEXITCODE; Out = $o }
+  function Invoke-Validate([string] $Kit, [string] $File, [string[]] $Extra = @()) {
+    Push-Location ([System.IO.File]::ReadAllText("$File.repo"))
+    try {
+      $o = & pwsh -NoProfile -File (Join-Path $Kit 'scripts/status-validate.template.ps1') -Snapshot $File -Schema (Join-Path $Kit 'protocol/status-snapshot.schema.json') @Extra 2>&1 | Out-String
+      return [pscustomobject]@{ Exit = $LASTEXITCODE; Out = $o }
+    } finally { Pop-Location }
   }
   function Set-SnapshotField([string] $File, [scriptblock] $Change) {
     $j = [System.IO.File]::ReadAllText($File) | ConvertFrom-Json
     & $Change $j
     $copy = Join-Path $TestDrive ('tamper-' + [guid]::NewGuid().ToString('N') + '.json')
     [System.IO.File]::WriteAllText($copy, ($j | ConvertTo-Json -Depth 12))
+    [System.IO.File]::Copy("$File.repo", "$copy.repo")
     return $copy
   }
 }
@@ -466,6 +473,178 @@ Describe 'coding seats on the status plane (SEAT-063)' {
   It 'the page draws every seat field the snapshot carries, and escapes free text' {
     $html = [System.IO.File]::ReadAllText((Join-Path $root 'status/build-status.template.html'))
     foreach ($s in @('id="seats"', 'L.seats', 'L.wake_at', 's.status', 'fmtDT(s.cooldown_until)', 's.cooldown_source', 'esc(s.reason)', 'esc(s.id)', 'esc(s.model)', 'esc(w.name)', 'w.used_percent', 'fmtDT(w.resets_at)', 'fmtDT(u.read_at)')) {
+      $html.Contains($s) | Should -BeTrue -Because "the page must use $s"
+    }
+  }
+}
+
+Describe 'seat scoreboard (SEAT-080 to SEAT-083, SEAT-114)' {
+
+  BeforeAll {
+    $kit = New-ResolvedStatusKit
+    $script:clock = $base.AddHours(1)
+    # One agent run, thirty minutes long.
+    function New-Run([int] $Number, [string] $Seat, [string] $Effort = 'medium') {
+      $from = $script:clock; $script:clock = $from.AddMinutes(30)
+      $gemini = $Seat -clike 'gemini-*'
+      return [ordered]@{
+        run = $Number; seat = $Seat; profile = $(if ($gemini) { 'antigravity' } else { 'codex' })
+        model = $(if ($gemini) { 'gemini-4-neon-high' } else { 'gpt-6.3-astra' }); effort = $(if ($gemini) { 'high' } else { $Effort })
+        started_at = $from.ToString('yyyy-MM-ddTHH:mm:ssZ'); ended_at = $script:clock.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        tip_before = ('1' * 40); tip_after = ('2' * 40); outcome = 'ended'; commits = @('2' * 40)
+      }
+    }
+    # A supervisor gate, and the review it read, committed to the branch that is checked out.
+    function Add-Verdict([string] $Repo, [string] $Packet, [bool] $Passed, $Runs, $Findings = @(), [string] $Author, $ReviewTip) {
+      $script:clock = $script:clock.AddMinutes(1)
+      $id = [guid]::NewGuid().ToString('N').Substring(0, 12)
+      $receipt = New-GateReceipt $id $Packet 'supervisor' $Passed $script:clock
+      $receipt.agent_runs = $Runs
+      Write-Json $Repo "docs/gate-receipts/$id.json" $receipt
+      $tip = $(if ($ReviewTip) { $ReviewTip } else { $id.PadRight(40, '0') })
+      Write-Json $Repo "docs/gate-receipts/$Packet.review.json" ([ordered]@{
+          schema = 'gal-review-v1'; packet = $Packet; reviewer = [ordered]@{ vendor = 'anthropic'; seat = 'pm'; model = 'claude-opus-5-6' }
+          tip = $tip; reviewed_at = $script:clock.ToString('yyyy-MM-ddTHH:mm:ssZ'); findings = @($Findings)
+        })
+      $null = Save-Commit $Repo "$Packet verdict" $script:clock $Author
+      return $id
+    }
+    function New-Finding([string] $Severity, [string] $Disposition) {
+      return [ordered]@{ severity = $Severity; location = 'src/a.txt:1'; reason = 'wrong result'; invariant = $false; disposition = $Disposition; disposition_reason = 'why' }
+    }
+    function Start-Packet([string] $Repo, [string] $Packet) { & git -C $Repo switch -q -c "pkt/$Packet" main 2>$null }
+    function Complete-Packet([string] $Repo, [string] $Packet, [bool] $Merged) {
+      & git -C $Repo switch -q main 2>$null
+      if ($Merged) {
+        & git -C $Repo merge -q --ff-only "pkt/$Packet" 2>$null
+        & git -C $Repo branch -q -D "pkt/$Packet" 2>$null
+      }
+    }
+    # New-StatusRepo's own receipts name no runs, so its packets are listed as not counted.
+    function Get-Row($Snap, [string] $Seat, [string] $Effort) { return @($Snap.scoreboard.rows | Where-Object { $_.seat -ceq $Seat -and $_.effort -ceq $Effort })[0] }
+    function Read-Snap($Run) { return [System.IO.File]::ReadAllText($Run.File) | ConvertFrom-Json }
+
+    $repo = (New-StatusRepo).Repo
+    # Accepted first time.
+    Start-Packet $repo 'PKT-101'
+    $null = Add-Verdict $repo 'PKT-101' $true @(New-Run 1 'codex-a')
+    Complete-Packet $repo 'PKT-101' $true
+    # Rejected, sent back at the hard setting, then merged.
+    Start-Packet $repo 'PKT-102'
+    $first = New-Run 1 'codex-a'
+    $null = Add-Verdict $repo 'PKT-102' $false @($first) @((New-Finding 'blocking' 'open'), (New-Finding 'advisory' 'open'))
+    $null = Add-Verdict $repo 'PKT-102' $true @($first, (New-Run 2 'codex-a' 'high')) @((New-Finding 'blocking' 'fixed'), (New-Finding 'blocking' 'rejected'))
+    Complete-Packet $repo 'PKT-102' $true
+    # Marked hard, rejected, never merged.
+    Start-Packet $repo 'PKT-103'
+    $null = Add-Verdict $repo 'PKT-103' $false @(New-Run 1 'codex-a' 'high') @(New-Finding 'blocking' 'parked')
+    Complete-Packet $repo 'PKT-103' $false
+    # Two seats.
+    Start-Packet $repo 'PKT-104'
+    $null = Add-Verdict $repo 'PKT-104' $true @((New-Run 1 'codex-a'), (New-Run 2 'codex-b'))
+    Complete-Packet $repo 'PKT-104' $true
+    # Accepted, then gated again on a new tip with no further run.
+    Start-Packet $repo 'PKT-105'
+    $only = New-Run 1 'gemini-a'
+    $null = Add-Verdict $repo 'PKT-105' $true @($only)
+    $null = Add-Verdict $repo 'PKT-105' $true @($only)
+    Complete-Packet $repo 'PKT-105' $true
+    # A supervisor receipt that an agent committed: evidence of nothing.
+    Start-Packet $repo 'PKT-106'
+    $null = Add-Verdict $repo 'PKT-106' $true @(New-Run 1 'codex-b') @() 'GAL agent (codex-b)'
+    Complete-Packet $repo 'PKT-106' $false
+    # Still in the cursor.
+    Start-Packet $repo 'PKT-107'
+    $null = Add-Verdict $repo 'PKT-107' $false @(New-Run 1 'codex-b')
+    Complete-Packet $repo 'PKT-107' $false
+    & git -C $repo switch -q ops/pm-loop 2>$null
+    $state = [System.IO.File]::ReadAllText((Join-Path $repo 'ops/pm/loop-state.json')) | ConvertFrom-Json -AsHashtable
+    $state.state = 'dispatched'; $state.current_packet = 'PKT-107'
+    Write-Json $repo 'ops/pm/loop-state.json' $state
+    $null = Save-Commit $repo 'cursor: tick t4 dispatched' $script:clock
+    & git -C $repo switch -q main 2>$null
+
+    $two = @('-ScoreboardMinPackets', '2')
+    $run = Invoke-Snapshot $repo $kit $two
+    $snap = Read-Snap $run
+  }
+
+  It 'gives the known totals for each seat and setting (SEAT-080, SEAT-114)' {
+    $run.Exit | Should -Be 0 -Because $run.Err
+    @($snap.scoreboard.rows | ForEach-Object { "$($_.kind) $($_.profile) $($_.seat) $($_.model) $($_.effort)".Trim() }) | Should -Be @(
+      'seat antigravity gemini-a gemini-4-neon-high high', 'seat codex codex-a gpt-6.3-astra high', 'seat codex codex-a gpt-6.3-astra medium', 'mixed')
+    $want = [ordered]@{ packets = 2; merged = 2; accepted_first_review = 1; accepted_first_review_pct = 50; runs = 3; runs_per_packet = 1.5; gate_failures = 1; blocking_findings = 1; handoffs = 0; working_minutes = 90 }
+    foreach ($k in $want.Keys) { (Get-Row $snap 'codex-a' 'medium').$k | Should -Be $want[$k] -Because $k }
+    $hard = Get-Row $snap 'codex-a' 'high'
+    $hard.packets | Should -Be 1; $hard.merged | Should -Be 0; $hard.gate_failures | Should -Be 1; $hard.blocking_findings | Should -Be 1
+    (Invoke-Validate $kit $run.File $two).Exit | Should -Be 0
+  }
+
+  It 'keeps a rejected packet under the setting its first review judged' {
+    @($snap.scoreboard.packets | Where-Object { $_.packet -eq 'PKT-102' })[0].row | Should -BeExactly 'codex|codex-a|gpt-6.3-astra|medium'
+  }
+
+  It 'counts a packet of two seats under mixed and under neither seat (SEAT-083)' {
+    $mixed = @($snap.scoreboard.rows | Where-Object { $_.kind -eq 'mixed' })[0]
+    $mixed.packets | Should -Be 1; $mixed.handoffs | Should -Be 1; $mixed.runs | Should -Be 2
+    $mixed.seat | Should -BeNullOrEmpty
+    @($snap.scoreboard.rows | Where-Object { $_.seat -eq 'codex-b' }).Count | Should -Be 0
+  }
+
+  It 'still counts an accepted packet as accepted when only its gate ran again' {
+    (Get-Row $snap 'gemini-a' 'high').accepted_first_review | Should -Be 1
+  }
+
+  It 'ignores a receipt an agent committed, and the packet still in the cursor (negative control)' {
+    @($snap.scoreboard.packets.packet) | Should -Be @('PKT-101', 'PKT-102', 'PKT-103', 'PKT-104', 'PKT-105')
+  }
+
+  It 'lists the delivered packets whose receipts name no runs' {
+    @($snap.scoreboard.not_counted) | Should -Be @('PKT-001', 'PKT-002', 'PKT-003')
+  }
+
+  It 'shows 50 percent for one merged and one rejected packet (SEAT-082)' {
+    $r2 = (New-StatusRepo).Repo
+    Start-Packet $r2 'PKT-201'; $null = Add-Verdict $r2 'PKT-201' $true @(New-Run 1 'codex-b'); Complete-Packet $r2 'PKT-201' $true
+    Start-Packet $r2 'PKT-202'; $null = Add-Verdict $r2 'PKT-202' $false @(New-Run 1 'codex-b'); Complete-Packet $r2 'PKT-202' $false
+    $row = Get-Row (Read-Snap (Invoke-Snapshot $r2 $kit $two)) 'codex-b' 'medium'
+    $row.packets | Should -Be 2
+    $row.accepted_first_review_pct | Should -Be 50
+  }
+
+  It 'gives no rate at 9 packets and one at 10 (SEAT-083)' {
+    $r9 = (New-StatusRepo).Repo
+    foreach ($n in 301..309) { $null = Add-Verdict $r9 "PKT-$n" $true @(New-Run 1 'codex-a') }
+    $run9 = Invoke-Snapshot $r9 $kit
+    $nine = Get-Row (Read-Snap $run9) 'codex-a' 'medium'
+    $nine.packets | Should -Be 9; $nine.enough_data | Should -BeFalse
+    $nine.accepted_first_review_pct | Should -BeNullOrEmpty; $nine.runs_per_packet | Should -BeNullOrEmpty
+    (Invoke-Validate $kit $run9.File).Exit | Should -Be 0
+    $null = Add-Verdict $r9 'PKT-310' $true @(New-Run 1 'codex-a')
+    $run10 = Invoke-Snapshot $r9 $kit
+    $ten = Get-Row (Read-Snap $run10) 'codex-a' 'medium'
+    $ten.packets | Should -Be 10; $ten.enough_data | Should -BeTrue
+    $ten.accepted_first_review_pct | Should -Be 100; $ten.runs_per_packet | Should -Be 1
+    (Invoke-Validate $kit $run10.File).Exit | Should -Be 0
+  }
+
+  It 'the validator refuses <Case> (SEAT-081, negative control)' -ForEach @(
+    @{ Case = 'a hand-edited rate'; Change = { param($j) $j.scoreboard.rows[2].accepted_first_review_pct = 90 } }
+    @{ Case = 'a hand-edited count'; Change = { param($j) $j.scoreboard.rows[2].gate_failures = 0 } }
+    @{ Case = 'a rejected packet left out everywhere'; Change = { param($j) $j.scoreboard.rows = @($j.scoreboard.rows | Where-Object { $_.effort -ne 'high' -or $_.seat -ne 'codex-a' }); $j.scoreboard.packets = @($j.scoreboard.packets | Where-Object { $_.packet -ne 'PKT-103' }); $j.scoreboard.read_from = @($j.provenance.main) } }
+  ) {
+    $v = Invoke-Validate $kit (Set-SnapshotField $run.File $Change) $two
+    $v.Exit | Should -Be 1
+    $v.Out | Should -Match 'scoreboard: it differs'
+  }
+
+  It 'the validator refuses a lower minimum than its own (negative control)' {
+    (Invoke-Validate $kit $run.File).Exit | Should -Be 1
+  }
+
+  It 'the page draws every scoreboard figure, and escapes what comes from a file' {
+    $html = [System.IO.File]::ReadAllText((Join-Path $root 'status/build-status.template.html'))
+    foreach ($s in @('id="board"', 'S.scoreboard', 'B.min_packets', 'B.not_counted', 'not enough data', 'r.enough_data', 'r.packets', 'r.merged', 'r.accepted_first_review_pct', 'r.runs_per_packet', 'r.gate_failures', 'r.blocking_findings', 'r.handoffs', 'r.working_minutes', 'esc(r.seat)', 'esc(r.model)', 'esc(r.effort)', 'esc(r.profile)')) {
       $html.Contains($s) | Should -BeTrue -Because "the page must use $s"
     }
   }

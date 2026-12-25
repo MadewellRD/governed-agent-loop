@@ -105,6 +105,10 @@ section { margin-top: 28px; }
 .tbl tr:last-child td { border-bottom: 0; }
 .scroll { overflow-x: auto; }
 #seats { min-width: 640px; }
+#board { min-width: 900px; }
+#board td, #board th { padding-right: 18px; }
+#board td .muted { white-space: nowrap; }
+#board td.n, #board th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; background: var(--accent-soft); color: var(--ink); white-space: nowrap; }
 .chip.ok { background: var(--ok-soft); } .chip.warn { background: var(--warn-soft); } .chip.bad { background: var(--bad-soft); } .chip.info { background: var(--info-soft); } .chip.dim { background: var(--line); color: var(--ink-2); }
 .risk { display: grid; grid-template-columns: 8px 1fr; gap: 12px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -163,6 +167,12 @@ section { margin-top: 28px; }
 <section id="seats-sec" hidden>
   <div class="sec-head"><h2>Coding seats</h2><span class="note" id="seats-note"></span></div>
   <div class="panel scroll"><table class="tbl" id="seats"><thead><tr><th>Seat</th><th>Status</th><th>Available again</th><th>Last known usage</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section id="board-sec" hidden>
+  <div class="sec-head"><h2>Seat scoreboard</h2><span class="note" id="board-note"></span></div>
+  <div class="panel scroll"><table class="tbl" id="board"><thead><tr><th>Seat and setting</th><th class="n">Packets</th><th>Accepted on first review</th><th>Runs per packet</th><th class="n">Gate failures</th><th class="n">Blocking findings</th><th class="n">Handoffs</th><th class="n">Working time</th></tr></thead><tbody></tbody></table>
+  <p class="small muted" id="board-foot" style="margin:10px 0 0"></p></div>
 </section>
 
 <section id="train">
@@ -279,6 +289,13 @@ section { margin-top: 28px; }
     $('#seats-note').textContent = 'in rotation order; usage is what the loop last read, not a live figure';
     $('#seats tbody').innerHTML = seats.map(s => seatRow(s, L)).join('');
 
+    // scoreboard
+    const B = S.scoreboard || { rows: [], not_counted: [] };
+    $('#board-sec').hidden = !(B.rows.length || B.not_counted.length);
+    $('#board-note').textContent = 'finished packets, merged or not; it never changes the seat order';
+    $('#board tbody').innerHTML = B.rows.map(r => boardRow(r)).join('') || '<tr><td colspan="8" class="muted">No finished packet names its runs yet.</td></tr>';
+    $('#board-foot').textContent = 'A rate appears from ' + B.min_packets + ' packets. A packet that was rejected stays under the setting its first review judged. A packet that several seats worked on counts only under mixed.' + (B.not_counted.length ? ' Not counted, because no supervisor receipt names their runs: ' + B.not_counted.join(', ') + '.' : '');
+
     // merges
     const rows = (S.merges || []).slice().reverse().map(m => '<tr><td class="mono">' + esc(m.packet) + '</td><td class="mono small">' + fmtDT(m.merged_at) + '</td><td class="small">' + esc(m.summary || '') + '</td><td class="mono small">' + esc(m.agent_receipt || '') + '</td><td class="mono small">' + esc(m.pm_receipt || '') + '</td><td class="small">' + (m.turnaround_minutes !== null && m.turnaround_minutes !== undefined ? (m.turnaround_minutes >= 120 ? Math.round(m.turnaround_minutes / 60) + ' h' : m.turnaround_minutes + ' min') : '') + '</td></tr>');
     $('#merges tbody').innerHTML = rows.join('') || '<tr><td colspan="6" class="muted">No merges recorded.</td></tr>';
@@ -323,6 +340,13 @@ section { margin-top: 28px; }
     const u = s.usage;
     const use = u ? (u.windows.map(w => '<div>' + esc(w.name) + ': ' + num(w.used_percent) + '% used' + (w.resets_at ? ', resets ' + fmtDT(w.resets_at) : '') + '</div>').join('') || '<div>no limits reported</div>') + '<div class="muted">read ' + fmtDT(u.read_at) + ' (' + ago(u.read_at) + ')</div>' : '<span class="muted">never read</span>';
     return '<tr><td><span class="mono">' + esc(s.id) + '</span><div class="small muted">' + (s.in_pool ? esc(s.model) : 'no longer in the pool') + '</div></td><td><span class="chip ' + chip[0] + '">' + chip[1] + '</span>' + (s.reason ? '<div class="small muted">' + esc(s.reason) + '</div>' : '') + '</td><td class="small">' + back + '</td><td class="small">' + use + '</td></tr>';
+  }
+  function boardRow(r) {
+    const few = '<span class="muted">not enough data</span>';
+    const of = ' <span class="muted">(' + num(r.packets) + (r.packets === 1 ? ' packet' : ' packets') + ')</span>';
+    const h = Math.floor(r.working_minutes / 60);
+    const who = r.kind === 'mixed' ? 'mixed<div class="small muted">more than one seat or setting</div>' : '<span class="mono">' + esc(r.seat) + '</span><div class="small muted">' + esc(r.model) + ' ' + esc(r.effort) + ', ' + esc(r.profile) + '</div>';
+    return '<tr><td>' + who + '</td><td class="n">' + num(r.packets) + '<div class="small muted">' + num(r.merged) + ' merged</div></td><td>' + (r.enough_data ? num(r.accepted_first_review_pct) + '%' : few) + of + '</td><td>' + (r.enough_data ? num(r.runs_per_packet, 1) : few) + of + '</td><td class="n">' + num(r.gate_failures) + '</td><td class="n">' + num(r.blocking_findings) + '</td><td class="n">' + num(r.handoffs) + '</td><td class="n">' + (h ? h + ' h ' : '') + (r.working_minutes % 60) + ' min</td></tr>';
   }
   function kv(p) { return '<dt>' + esc(p[0]) + '</dt><dd>' + p[1] + '</dd>'; }
   function lvl(l) { return l === 'high' ? 'bad' : (l === 'medium' ? 'warn' : 'info'); }

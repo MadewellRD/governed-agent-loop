@@ -1514,6 +1514,34 @@ Reasoning:   (a) is the unchecked manual step that GAL-D45 removed for the
              whose prompt-pin.ps1 predates this entry does not make the
              comparison, so the install reads it back once.
 
+### GAL-D55: The seat scoreboard is computed, checked and never obeyed
+Date:        2026-12-25
+Decider:     Operator (SEATROT, frozen at SG0), with the counting rules set by
+             the supervisor session that built it
+Origin:      SEATROT requirements SEAT-080 to SEAT-084 and SEAT-114.
+Question:    How does the operator learn which seat and setting suits the work,
+             without the figure misleading them or steering the loop?
+Options:     (a) Let the supervisor score each packet as it reviews it.
+             (b) Count merged packets from the receipts on main.
+             (c) Count every packet the loop is done with, from the supervisor
+                 receipts and reviews on main and on branches that never merged.
+Disposition: (c). A packet is accepted on first review when it merged, its first
+             supervisor gate passed and no agent ran on it afterwards. It stays
+             under the setting its first review judged. When more than one seat
+             ran on it, it counts under mixed only. A rate needs
+             SCOREBOARD_MIN_PACKETS packets, 10 by default; below that the page
+             says there is not enough data. Receipts and reviews that an agent
+             committed are ignored. The validator computes the whole scoreboard
+             again and refuses to publish any difference. No step of the loop
+             reads it, so it cannot change the seat order.
+Reasoning:   (a) has a model write a number, which GAL-D30 forbids. (b) hides
+             every failure, because a rejected packet never reaches main. A
+             rejected packet goes back at the hard setting, so counting it there
+             would leave the normal setting with only its successes. Its limit
+             is stated: a packet parked before any supervisor gate leaves no
+             receipt that names its runs. One that was delivered is listed as
+             not counted; one that never was does not appear.
+
 ---
 
 ## Adopting this ledger

@@ -11,12 +11,17 @@
   was asserted: every invariant must carry a parseable `asserted` date or the run fails.
   GAL-D44: a unit reported done carries the receipt that closed it, unless the plan
   itself was seeded with it done, and a cut unit is never reported as anything else.
+  GAL-D55: the scoreboard is computed again, by the snapshot script beside this one, and
+  any difference fails. Run it inside the repository, right after the snapshot: a branch
+  that moved in between fails too, and the next run publishes.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Snapshot,
     [string] $Schema = (Join-Path (Split-Path $PSScriptRoot -Parent) '{{SP:1:LOOP_HOME}}/schema/status-snapshot.schema.json'),
-    [int] $MaxAgeMinutes = 30
+    [int] $MaxAgeMinutes = 30,
+    # Pass it only when the snapshot was made with a value other than the default.
+    [ValidateRange(1, 100000)] [int] $ScoreboardMinPackets
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -77,6 +82,29 @@ foreach ($m in @($s.merges)) {
 foreach ($i in @($s.invariants)) {
     if ($null -eq $i) { continue }
     if (-not (ParseZ ([string]$i.asserted))) { $fail += "invariant $($i.id): no parseable asserted date (GAL-D30)" }
+}
+# GAL-D55: no scoreboard figure is taken on trust.
+if (-not $fail.Count) {
+    $computeScript = Join-Path $PSScriptRoot ($MyInvocation.MyCommand.Name -replace 'status-validate', 'status-snapshot')
+    $again = [IO.Path]::GetFullPath($Snapshot, $PWD.ProviderPath) + '.scoreboard'
+    if (-not (Test-Path -LiteralPath $computeScript)) { $fail += "scoreboard: $computeScript is missing, so it cannot be computed again" }
+    else {
+        $from = @{ Out = $again; MainRef = $s.provenance.main; CursorRef = $s.provenance.cursor_branch_tip; ScoreboardOnly = $true }
+        if ($PSBoundParameters.ContainsKey('ScoreboardMinPackets')) { $from.ScoreboardMinPackets = $ScoreboardMinPackets }
+        Push-Location
+        try {
+            & $computeScript @from
+            if ($LASTEXITCODE -ne 0) { $fail += 'scoreboard: it could not be computed again; run this inside the repository' }
+            else {
+                $told = $s.scoreboard | ConvertTo-Json -Depth 10 -Compress
+                $found = [IO.File]::ReadAllText($again) | ConvertFrom-Json | ConvertTo-Json -Depth 10 -Compress
+                if ($told -cne $found) { $fail += 'scoreboard: it differs from what the receipts and reviews give now, so a figure was changed or a branch moved (GAL-D55)' }
+            }
+        } finally {
+            Pop-Location
+            if (Test-Path -LiteralPath $again) { Remove-Item -LiteralPath $again }
+        }
+    }
 }
 if ($s.narrative -and ($s.narrative -match '(?i)\b(must|shall|should|next tick|dispatch|merge now|re-enable)\b')) { $fail += 'narrative reads as an instruction; it may only describe' }
 

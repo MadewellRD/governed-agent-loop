@@ -11,6 +11,7 @@
     "provenance",
     "repo",
     "loop",
+    "scoreboard",
     "merges",
     "throughput",
     "projection",
@@ -520,6 +521,53 @@
         "null"
       ],
       "maxLength": 900
+    },
+    "scoreboard": {
+      "type": "object",
+      "description": "What each seat and setting did with the packets the loop is done with (GAL-D55). The validator computes it again and refuses any difference. It informs the operator; nothing in the loop reads it.",
+      "additionalProperties": false,
+      "required": [
+        "min_packets",
+        "read_from",
+        "rows",
+        "packets",
+        "not_counted"
+      ],
+      "properties": {
+        "min_packets": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "read_from": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "description": "The commits whose history was read: main, and the tip of every branch that never merged."
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scoreboard_row"
+          }
+        },
+        "packets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scoreboard_packet"
+          },
+          "description": "The evidence behind the rows, one entry a packet."
+        },
+        "not_counted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Delivered packets with no supervisor receipt that names their runs."
+        }
+      }
     }
   },
   "additionalProperties": false,
@@ -662,6 +710,199 @@
           },
           "cooldown_source": {
             "type": "null"
+          }
+        }
+      }
+    },
+    "scoreboard_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "profile",
+        "seat",
+        "model",
+        "effort",
+        "packets",
+        "merged",
+        "enough_data",
+        "accepted_first_review",
+        "accepted_first_review_pct",
+        "runs",
+        "runs_per_packet",
+        "gate_failures",
+        "blocking_findings",
+        "handoffs",
+        "working_minutes"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "seat",
+            "mixed"
+          ],
+          "description": "mixed holds every packet that more than one seat worked on, and every packet whose first review judged two settings."
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seat": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(codex|gemini)-[a-z]$"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "packets": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "merged": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enough_data": {
+          "type": "boolean",
+          "description": "False below min_packets. Both rates are then null and the page says there is not enough data."
+        },
+        "accepted_first_review": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "accepted_first_review_pct": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runs_per_packet": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "gate_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocking_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "handoffs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "working_minutes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "enough_data": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "accepted_first_review_pct": {
+            "type": "integer"
+          },
+          "runs_per_packet": {
+            "type": "number"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "accepted_first_review_pct": {
+            "type": "null"
+          },
+          "runs_per_packet": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "scoreboard_packet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packet",
+        "row",
+        "merged",
+        "accepted_first_review",
+        "runs",
+        "handoffs",
+        "gate_failures",
+        "blocking_findings",
+        "working_minutes",
+        "receipts"
+      ],
+      "properties": {
+        "packet": {
+          "type": "string"
+        },
+        "row": {
+          "type": "string",
+          "description": "profile|seat|model|effort, or mixed."
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "accepted_first_review": {
+          "type": "boolean",
+          "description": "It merged, its first supervisor gate passed, and no agent ran on it after that."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "handoffs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gate_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocking_findings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "working_minutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "receipts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
           }
         }
       }
