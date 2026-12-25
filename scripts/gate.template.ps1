@@ -25,6 +25,10 @@
   as true or false, whether merging it completes the unit (GAL-D44). Both or
   neither: a unit without a closes value, a closes value without a unit, or a
   unit id the plan schema would refuse fails the gate closed.
+  GAL_AGENT_RUNS is the cursor's runs, as a JSON array (GAL-D47). The
+  supervisor's gate on a packet requires it and fails closed unless every commit
+  the packet adds to the integration branch belongs to one run, under that run's
+  seat name, or is the supervisor's own.
   GAL_IDENTITY and GAL_JOB_ID are recorded when set.
 
   Binding rule (normative, see protocol/gate-receipt.schema.json $comment):
@@ -45,6 +49,14 @@
 param(
     # SWAP 3: receipts directory, repo-relative, trailing slash.
     [string] $ReceiptsDir = 'docs/gate-receipts/',
+
+    # SWAP 1: the integration branch, which tells the packet's commits from the
+    # commits it was cut from.
+    [string] $MainBranch = '{{SP:1:MAIN}}',
+
+    # The supervisor's commit identity, "Name <email>". Commits under it are
+    # bookkeeping and need no agent run.
+    [string] $SupervisorIdentity = '{{PM_IDENTITY}}',
 
     # Report a dirty working tree as a precondition failure (fail closed) or
     # merely record it. The reference fails closed.
@@ -233,6 +245,94 @@ if ([string]::IsNullOrEmpty($galUnit)) {
     }
 }
 
+# Who wrote the packet (GAL-D47). The runs come from the cursor; the commits come
+# from git. A run's commits are the ones between its two tips, and each must carry
+# that run's seat as its author. Any other commit on the branch must be the
+# supervisor's, or a copy of a run's commit made by cherry-pick -x when the branch
+# was re-cut.
+function Read-AgentRun {
+    param([string] $Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { throw 'GAL_AGENT_RUNS is not set' }
+    try { $parsed = ConvertFrom-Json -InputObject $Text -NoEnumerate } catch { throw 'GAL_AGENT_RUNS is not JSON' }
+    if ($parsed -isnot [array]) { throw 'GAL_AGENT_RUNS is not a JSON array' }
+    if ($parsed.Count -eq 0) { throw 'GAL_AGENT_RUNS holds no run' }
+    $patterns = [ordered]@{
+        seat       = '^(codex|gemini)-[a-z]$'
+        profile    = '^(codex|antigravity)$'
+        model      = '^[a-z0-9][a-z0-9.-]*$'
+        effort     = '^[a-z]+$'
+        started_at = '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
+        ended_at   = '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
+        tip_before = '^[0-9a-f]{40}$'
+        tip_after  = '^[0-9a-f]{40}$'
+        outcome    = '^(ended|quota|billing|auth|transient|failed)$'
+    }
+    $number = 0
+    foreach ($entry in $parsed) {
+        $number++
+        if ($entry -isnot [pscustomobject]) { throw "run $number is not an object" }
+        $names = @($entry.PSObject.Properties.Name)
+        if ($names -cnotcontains 'run' -or $entry.run -isnot [long] -or $entry.run -ne $number) { throw "run $number is not numbered $number" }
+        $run = [ordered]@{ run = $number }
+        foreach ($field in $patterns.Keys) {
+            $value = if ($names -ccontains $field) { $entry.$field } else { $null }
+            if ($value -is [datetime]) { $value = $value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
+            if ($value -isnot [string] -or $value -cnotmatch $patterns[$field]) { throw "run $number has no valid $field" }
+            $run[$field] = $value
+        }
+        $run
+    }
+}
+
+function Read-CommitRange {
+    param([string] $From, [string] $To)
+    # Fields are separated by the ASCII unit separator, which cannot be typed
+    # into a name by accident; the sha comes first, so a name cannot forge it.
+    $lines = @(& git log --reverse --topo-order '--format=%H%x1f%an%x1f%ae' "$From..$To" -- 2>$null)
+    if ($LASTEXITCODE -ne 0) { throw "git cannot read the commits from $From to $To" }
+    foreach ($line in $lines) {
+        $part = $line.Split([char]0x1f)
+        [pscustomobject]@{ Sha = $part[0]; Name = $part[1]; Identity = "$($part[1]) <$($part[2])>" }
+    }
+}
+
+function Assert-AgentRunCover {
+    param([object[]] $Runs, [string] $Main, [string] $Supervisor, [string] $Head)
+    $owner = @{}
+    foreach ($run in $Runs) {
+        & git merge-base --is-ancestor $run.tip_before $run.tip_after 2>$null
+        if ($LASTEXITCODE -ne 0) { throw "run $($run.run): tip_after does not descend from tip_before in this repository" }
+        $commits = @(Read-CommitRange $run.tip_before $run.tip_after)
+        foreach ($c in $commits) {
+            if ($owner.ContainsKey($c.Sha)) { throw "commit $($c.Sha) belongs to runs $($owner[$c.Sha].run) and $($run.run)" }
+            if ($c.Name -cne "GAL agent ($($run.seat))") { throw "commit $($c.Sha) is in run $($run.run) but does not carry the name of seat $($run.seat)" }
+            $owner[$c.Sha] = $run
+        }
+        $run['commits'] = [string[]]@($commits | ForEach-Object { $_.Sha })
+    }
+    $base = & git rev-parse --verify --quiet "refs/heads/$Main^{commit}" 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "the integration branch $Main is not in this repository" }
+    foreach ($c in @(Read-CommitRange $base $Head)) {
+        if ($owner.ContainsKey($c.Sha) -or $c.Identity -ceq $Supervisor) { continue }
+        $sources = @(foreach ($line in @(& git show -s '--format=%B' $c.Sha)) { if ($line -cmatch '^\(cherry picked from commit ([0-9a-f]{40})\)$') { $Matches[1] } })
+        if ($sources.Where({ $owner.ContainsKey($_) -and $c.Name -ceq "GAL agent ($($owner[$_].seat))" }).Count -gt 0) { continue }
+        throw "commit $($c.Sha) belongs to no run and is not the supervisor's"
+    }
+}
+
+$agentRuns = $null
+$agentRunsProblem = $null
+if ($galRole -ceq 'supervisor' -and $env:GAL_PACKET) {
+    try {
+        $declaredRuns = @(Read-AgentRun $env:GAL_AGENT_RUNS)
+        Assert-AgentRunCover -Runs $declaredRuns -Main $MainBranch -Supervisor $SupervisorIdentity -Head $headAtStart
+        $agentRuns = $declaredRuns
+    } catch {
+        $agentRunsProblem = $_.Exception.Message
+    }
+    $preconditions['agent_runs_cover_packet'] = $null -eq $agentRunsProblem
+}
+
 # SWAP 7 begin ------------------------------------------------------------
 # Example: an integration test database.
 $preconditions['test_database_url_set'] = -not [string]::IsNullOrWhiteSpace($env:TEST_DATABASE_URL)
@@ -391,6 +491,8 @@ $receipt = [ordered]@{
     packet               = $(if ($env:GAL_PACKET) { $env:GAL_PACKET } else { $null })
     unit                 = $unitField
     closes_unit          = $closesUnitField
+    agent_runs           = $agentRuns
+    agent_runs_problem   = $agentRunsProblem
     timestamp_utc        = (NowZ)
     head_commit_at_gen   = $headAtStart
     git_head_at_start    = $headAtStart
@@ -420,6 +522,7 @@ $receiptPath = Join-Path $receiptsDirNorm "$receiptId.json"
 $verdict = if ($allPassed) { 'PASS' } else { 'FAIL' }
 Write-Host ("RESULT {0}  receipt={1}  head={2}  binds_commit={3}  blocking_failed={4}  stable={5}  preconditions_ok={6}" -f `
     $verdict, $receiptId, $headAtStart.Substring(0,12), $(if ($bindsCommit) { 'true' } else { 'null' }), $gatingFailed, $stableDuringRun, $allPreconditionsHeld)
+if ($agentRunsProblem) { Write-Host "  agent runs refused: $agentRunsProblem" }
 foreach ($r in $stepResults) {
     $tag = if ($r.blocking) { 'BLOCK' } else { 'ADVIS' }
     Write-Host ("  [{0}] {1,-16} {2}" -f $tag, $r.name, $(if ($r.passed) { 'ok' } elseif ($r.Contains('note')) { "FAIL ($($r.note))" } else { "FAIL (exit $($r.exit_code))" }))

@@ -290,6 +290,10 @@ if ((Invoke-Git -GitArgs @('cat-file', '-e', "refs/heads/${LoopBranch}:$cursorTa
         branch              = $null
         worktree            = $null
         attempt             = 1
+        seats               = [ordered]@{}
+        current_seat        = $null
+        runs                = @()
+        wake_at             = $null
         merge_hold          = [ordered]@{ active = $false }
         lock                = $null
         lock_history        = @()

@@ -1335,6 +1335,27 @@ Reasoning:   Editing the block per install would leave the second vendor a
 
 ---
 
+### GAL-D47: Seat identity is static, seat status is live, and authorship is in the receipt
+Date:        2026-12-23
+Decider:     Operator (SEATROT, frozen at SG0)
+Origin:      SEATROT, frozen at SG0. A pool of seats needs somewhere to say which
+             seats exist, which can work now, and which of them wrote a packet.
+Question:    Where does seat identity live?
+Options:     (a) All of it in the cursor.
+             (b) Static seats in seats.json on main, live status in the cursor,
+                 provenance in the receipt.
+Disposition: (b). seats.json names each seat, its login reference and its
+             settings, and changes only under the gate. The cursor holds each
+             seat's status and the runs of the packet in flight. The gate copies
+             those runs into the receipt as agent_runs, adds the commits git
+             finds for each, and fails if any commit on the packet branch belongs
+             to no run and is not the supervisor's.
+Reasoning:   The cursor lives outside the gate, so under (a) an ungated edit
+             could add a login to the pool. Status changes every tick and must
+             not cost a gate run. The cursor forgets a packet once it merges, so
+             the receipt is the only lasting place to say who wrote it, and git
+             is asked for the commits because the claim comes from outside git.
+
 ### GAL-D53: One locked-down container holds every coding agent
 Date:        2026-12-24
 Decider:     Operator (SEATROT amendment A1)

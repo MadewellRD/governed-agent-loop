@@ -127,7 +127,9 @@ finds that the packet's Category bar section does not declare is a reject.
 THE INDEPENDENT GATE NAMES ITS EVIDENCE (GAL-D20, GAL-D21, GAL-D44). Run the gate
 with GAL_ROLE=supervisor, GAL_PACKET set to the packet id, and, when the packet's
 Plan unit line names a unit, GAL_UNIT and GAL_UNIT_CLOSES from its Plan unit and
-Closes unit lines. A step that cannot run fails the gate; a skip counts only
+Closes unit lines. Set GAL_AGENT_RUNS to the cursor's runs as compact JSON; the
+gate fails unless every commit on the packet branch belongs to one run or is
+yours (GAL-D47). A step that cannot run fails the gate; a skip counts only
 where a ratified decision made the step conditional and the receipt names both
 the condition and the skip. A null or mismatched binding in the agent's own
 receipt is flagged in the report and is not a reject on its own.

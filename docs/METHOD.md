@@ -238,6 +238,10 @@ equals HEAD's tree manifest, so the question "does this receipt describe the com
 that merged" is answered by the receipt rather than by a reviewer recomputing a
 hash. The reference recomputed by hand four times before this landed.
 
+The supervisor's receipt also says who wrote the packet. It lists every agent run
+with its seat, model and commits, and the gate fails on a commit that belongs to
+no run and is not the supervisor's own (GAL-D47).
+
 ### 7.2 Why the agent's receipt is a claim
 
 The agent runs its gate, gets green, writes a receipt, and then commits the receipt

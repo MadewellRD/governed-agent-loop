@@ -231,7 +231,7 @@ function New-ContainerArg([string] $ForKind, [string] $Volume, [string] $GitDir,
     } elseif ($ForKind -ceq 'gate') {
         # The gate is not an agent, so it gets the real git ahead of the guard.
         & $add '--env' 'HOME=/tmp' '--env' 'PATH=/usr/bin:/usr/local/bin:/usr/sbin:/usr/local/sbin:/bin:/sbin'
-        foreach ($v in 'GAL_ROLE', 'GAL_PACKET', 'GAL_UNIT', 'GAL_UNIT_CLOSES', 'GAL_IDENTITY', 'GAL_JOB_ID') {
+        foreach ($v in 'GAL_ROLE', 'GAL_PACKET', 'GAL_UNIT', 'GAL_UNIT_CLOSES', 'GAL_AGENT_RUNS', 'GAL_IDENTITY', 'GAL_JOB_ID') {
             $value = [Environment]::GetEnvironmentVariable($v)
             if ($value) { & $add '--env' "$v=$value" }
         }
