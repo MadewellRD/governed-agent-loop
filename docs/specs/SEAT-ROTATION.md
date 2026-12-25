@@ -1,6 +1,6 @@
 # GAL seat rotation: normative spec
 
-Status: frozen by the operator at SG0 on 2026-12-23. Normative; it changes only by dated amendment. Amendment A1, approved 2026-12-24, is section 10; where it differs from sections 1 to 8, A1 wins.
+Status: frozen by the operator at SG0 on 2026-12-23. Normative; it changes only by dated amendment. Amendment A1, approved 2026-12-24, is section 10; where it differs from sections 1 to 8, A1 wins. Amendment A2, approved 2026-12-24, is section 11; it removes Claude Code from the coding pool, and where it differs from sections 1 to 10, A2 wins.
 
 GAL gets one vendor-neutral pool of coding seats. Codex and Claude Code seats follow the same rules: when a seat runs out, the PM moves the same packet to the next seat, keeps the partial work, and brings the first seat back after its reset. Plan id SEATROT, version 1.0, written against kit `main` at `71c5a95`.
 
@@ -414,3 +414,82 @@ One work item is added: S11, branch `kit/s11-seat-container`, delivers SEAT-090 
 - **Real logins.** One Codex seat has run real jobs. No Claude coding seat or Google account has, a Codex token refresh has not been seen, and the real shape of Google's quota report is unknown.
 - **A seat can read its own login.** The CLI needs it, so agent commands can read it too. The proxy limits where it could be sent.
 - **Shared Docker engine.** Other containers may share the host's engine. The limits in SEAT-091 protect them.
+
+## 11. Amendment A2: Claude Code leaves the coding pool, and every seat pins its model
+
+Approved by the operator on 2026-12-24. The coding pool becomes Codex A, Codex B, then Gemini. Claude stays Master PM: it plans, dispatches, reviews and merges, and writes no packet code. This replaces the ruling in section 1 that Claude Code rotates on equal terms with Codex.
+
+### 11.1 Removing the Claude Code seat
+
+| Item | Was | Becomes |
+| --- | --- | --- |
+| SEAT-105, SG0-D2 | Codex A, Codex B, Gemini, then Claude | Codex A, Codex B, Gemini |
+| SEAT-001, SEAT-100, GAL-D(46), S02 | Three profiles | Two: `codex` and `antigravity` |
+| SEAT-002 | `AGENTS.md`, plus a `CLAUDE.md` that imports it | Unchanged, because the PM reads the same rules. Setup keeps `AGENTS.md` under 24,000 bytes, where `agy` cuts it off ([rules](https://antigravity.google/docs/rules.md)). |
+| SEAT-003 to SEAT-006 | Claude flags and `dontAsk` | Removed. `agy` gets its rules from the seat's settings file, which dispatch validates before each run. |
+| SEAT-010, SG0-D3 | `shares_pm_account` allows the PM's account as a last seat | Field removed. The PM's account is never a coding seat. |
+| SEAT-012 | A `setup-token` secret for Claude | Removed. No Claude token enters a seat container. |
+| SEAT-016 | A Claude overage event cools the seat | For Gemini, `useG1Credits` must read back as off before dispatch |
+| Section 4.4, SEAT-030 | A Claude Code evidence column | Replaced by the Gemini evidence in SEAT-102 and SEAT-103 |
+| SEAT-044, S09 | Handoffs between Codex and Claude | Codex to Codex, Codex to Gemini, and Gemini to Codex |
+| SEAT-052, SEAT-054 | Claude has no reset probe | Both vendors are probed: the app-server for Codex, `agy usage --json` for Gemini |
+| SEAT-070, SEAT-074, S06 | A Codex seat reviews Claude work | Claude, as PM, reviews all Codex and Gemini work. S06 no longer builds a Codex reviewer. |
+| SEAT-090, SEAT-097 | Three CLIs in the image, three profiles | Two CLIs in the image, two profiles |
+| S01 check 2 | Open for Claude Code | Closed. Codex and Gemini both passed. |
+
+Facts F6, F7 and F9 stay as history. With check 2 closed, all S01 checks are settled, so SG1 passes with this amendment and S11 can start.
+
+### 11.2 The real Gemini seat
+
+The Gemini seat, on a Google AI Pro plan, edited a file and committed it in 15.1 seconds with stdin closed. S01 check 2 passes for Gemini.
+
+| Id | Fact | Evidence |
+| --- | --- | --- |
+| F22 | `agy usage --json` reports `gemini-5h` and `gemini-weekly`, each with `remaining_fraction` and `reset_time`. Claude and GPT models on the plan have separate windows. | Real seat |
+| F23 | Headless `agy` gives no warning about an invalid settings file. The terminal screen refuses the same file. | Real seat |
+| F24 | `agy` does not start without `www.googleapis.com`, which also serves other Google APIs. It also uses `daily-cloudcode-pa.googleapis.com`. | Proxy log |
+| F25 | Telemetry is an account setting, not a key in `settings.json`. The first-run screen asks for data-use consent, which only the operator answers. | [Settings](https://antigravity.google/docs/settings?tab=cli); real seat |
+| F26 | `agy` exits 3 for a print timeout as well as for a quota error, so the exit code alone never marks a seat exhausted. | Real seat |
+
+### 11.3 Model settings
+
+| Seat | Normal packet | Hard or rejected packet |
+| --- | --- | --- |
+| Codex A and B | `gpt-6.3-astra`, effort `medium` | `gpt-6.3-astra`, effort `high` |
+| Gemini | `gemini-4-neon-high` | `gemini-4-neon-xhigh` |
+
+| Id | Requirement | Accept when |
+| --- | --- | --- |
+| SEAT-110 | `seats.json` pins an exact model and effort for each seat, for normal and hard packets. Dispatch passes both on the command line and never relies on a CLI default. | The dispatch fixture holds both values. Negative control: a seat with either one missing is refused. |
+| SEAT-111 | A packet runs at the hard setting when the PM marks it hard, or when its previous attempt was rejected. A quota failover does not change the setting. | Table test for normal, marked, rejected and failover. |
+| SEAT-112 | These are refused: Codex `ultra` and `persistent`, the Fast tier, the Antigravity Orchestrator, and any Claude or GPT model on the Gemini seat. | One negative control for each. |
+| SEAT-113 | Codex runs with `--strict-config` and `--no-subagents`. | The dispatch fixture holds both flags. |
+| SEAT-114 | Each run records its model and effort. Changing a seat's setting is an attended edit, and the scoreboard counts each setting separately. | Schema test, and a scoreboard fixture with two settings. |
+
+SEAT-110 to SEAT-113 land in S02, and SEAT-114 in S03 and S10. SEAT-112 exists because `ultra` and the Orchestrator hand work to other agents or models, which breaks the no-subagents rule and leaves a receipt that cannot name one author. Fast spends the allowance at twice the rate or more.
+
+The settings come from one small packet run once at each of nine settings on the real seats. Eight passed all 56 hidden checks, so the runs compare cost and speed, not quality. Gemini Carbon at high reached a 10-minute limit with working code and no commit.
+
+| Model and effort | Time | Cost |
+| --- | --- | --- |
+| GPT-6.3 Astra, low | 48 s | 2.9 credits |
+| GPT-6.3 Astra, medium | 66 s | 4.2 credits |
+| GPT-6.3 Astra, high | 142 s | 8.2 credits |
+| GPT-6.2 Sol, medium | 103 s | 1.7 credits |
+| GPT-6.2 Sol, high | 161 s | 2.6 credits |
+| Gemini Helium, high | 102 s | 1.0% of the five-hour limit |
+| Gemini Neon, medium | 140 s | 1.5% of the five-hour limit |
+| Gemini Neon, high | 261 s | 2.5% of the five-hour limit |
+| Gemini Carbon, high | Over 600 s, unfinished | 13.5% of the five-hour limit |
+
+Codex credits are calculated from token counts and OpenAI's [published rates](https://learn.chatgpt.com/docs/pricing.md).
+
+### 11.4 SG0-D1 settled for OpenAI
+
+On 2026-12-24 the operator recorded that their account representative confirmed the terms allow this use, as long as the seats are in the same organization on the business account. Codex B may therefore join the pool, on that condition: a Codex seat in another organization is not covered. The confirmation was given to the operator directly, and this spec holds no written copy. SEAT-015 is unchanged, so each target still records its own `terms_decision`. A second Gemini seat is not covered.
+
+### 11.5 Named gaps
+
+- **Reviews depend on Claude.** If Claude stops being PM, reviewing needs a new owner. Codex and Gemini could review each other, but this amendment does not build that.
+- **One easy task, one run each.** The scoreboard should settle these settings with real packets. `gemini-4-neon-xhigh` is offered on the seat but has not been run.
+- **Token refresh is unproven** on both vendors. SEAT-012 still has to show it.
