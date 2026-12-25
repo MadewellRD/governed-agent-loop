@@ -404,9 +404,9 @@ One ledger entry is added, under the rules of section 5.
 
 | Id | Question | Disposition | Rejected, and why |
 | --- | --- | --- | --- |
-| GAL-D(53) | What contains a coding agent? | One locked-down container for every vendor. | Vendor sandboxes: Claude Code has none on native Windows, and the Codex modes tested fail under the service account. |
+| GAL-D53 | What contains a coding agent? | One locked-down container for every vendor. | Vendor sandboxes: Claude Code has none on native Windows, and the Codex modes tested fail under the service account. |
 
-One work item is added: S11, branch `kit/s11-seat-container`, delivers SEAT-090 to SEAT-097 and GAL-D(53). It depends on SG1, and S02 depends on it. S02 also delivers SEAT-100, SEAT-101 and SEAT-104; S04 delivers SEAT-102, SEAT-103 and SEAT-105.
+One work item is added: S11, branch `kit/s11-seat-container`, delivers SEAT-090 to SEAT-097 and GAL-D53. It depends on SG1, and S02 depends on it. S02 also delivers SEAT-100, SEAT-101 and SEAT-104; S04 delivers SEAT-102, SEAT-103 and SEAT-105.
 
 ### 10.6 Named gaps
 

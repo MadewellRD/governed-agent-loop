@@ -1,0 +1,8 @@
+{
+  "schema": "gal-seat-egress-v1",
+  "description": "The hosts each profile's seat may reach, through the proxy, on port 443 (SEAT-092). A host that is not listed is refused. This file changes only on a branch that merges under the gate.",
+  "profiles": {
+    "codex": ["api.openai.com", "auth.openai.com", "chatgpt.com"],
+    "antigravity": ["cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com"]
+  }
+}

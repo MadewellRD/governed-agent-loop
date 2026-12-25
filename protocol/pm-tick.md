@@ -58,6 +58,13 @@ defaults stated here.
 - Never run `git checkout`, `restore`, `reset`, `clean`, `stash`, or any force
   push. Never switch or dirty the operator's primary checkout. All supervisor work
   happens in worktrees under `.worktrees/`.
+- **Seat containers (GAL-D53).** `scripts/seat-container.ps1` is the only way to
+  reach a packet's work volume. Never run git inside a work volume from this host,
+  by any path that shows its files: an agent can plant hooks and settings there,
+  and git would run them as `{{SP:4:SERVICE_ACCOUNT}}`. Commits come back through
+  its `Return` action, which moves the packet branch only after the bundle passes
+  every check. Exit code 90 is a refusal; park it with its message, never retry it
+  around the script.
 - Every timestamp you write is read from the host clock via a command. Never
   estimated. A forward-dated lock suppresses legitimate ticks for the length of
   the skew.
