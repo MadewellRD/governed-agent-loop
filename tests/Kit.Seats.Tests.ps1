@@ -325,6 +325,24 @@ Describe 'Seat choice (SEAT-023, SEAT-024, SEAT-105)' {
     $r.Json.seat | Should -BeExactly 'gemini-a'
   }
 
+  It 'takes the same seat whatever the scoreboard says, and no step of the loop reads it (SEAT-084)' {
+    foreach ($best in @($null, 'codex-a', 'gemini-a')) {
+      $loop = New-Idle
+      if ($best) {
+        $rows = @(foreach ($s in 'codex-a', 'codex-b', 'gemini-a') { [ordered]@{ seat = $s; packets = 50; accepted_first_review_pct = $(if ($s -ceq $best) { 100 } else { 0 }) } })
+        foreach ($f in 'status-snapshot.json', 'ops/pm/status-snapshot.json', '.pm-status/status-snapshot.json') {
+          $path = Join-Path $loop.Path $f
+          $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path)
+          [System.IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject @{ scoreboard = @{ rows = $rows } } -Depth 6))
+        }
+      }
+      (Invoke-Select $loop).Json.seat | Should -BeExactly 'codex-a' -Because "the scoreboard favours '$best'"
+    }
+    foreach ($f in 'scripts/seats.template.ps1', 'scripts/seat-dispatch.template.ps1', 'protocol/pm-tick.md', 'prompts/tick.prompt.md', 'prompts/gatekeeper.prompt.md') {
+      [System.IO.File]::ReadAllText((Join-Path $root $f)) | Should -Not -Match '(?i)scoreboard|status-snapshot' -Because "$f must not read the scoreboard"
+    }
+  }
+
   It 'keeps a packet on its seat until that seat fails, whatever its usage or order' {
     $edit = @{ state = 'dispatched'; current_packet = 'PKT-001'; current_seat = 'codex-b' }
     (Invoke-Select (New-Loop ($edit + @{ seats = [ordered]@{ 'codex-b' = New-Used 97 } }))).Json.seat | Should -BeExactly 'codex-b'

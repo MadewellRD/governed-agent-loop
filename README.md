@@ -163,7 +163,7 @@ queue is append-only intake and closure lives only in the ledger.
 | `docs/QUICKSTART.md` | The operator guide: prerequisites, first install, a normal day, stopping and recovering. Read this first. |
 | `docs/METHOD.md` | Why each piece exists, in full. The reasoning the rest assumes. |
 | `docs/FAILURE-LOG.md` | The incidents that produced each rule, with dates and hashes. |
-| `docs/specs/SEAT-ROTATION.md` | The frozen spec for rotating Codex and Gemini coding seats under a Claude PM. Everything but the live drill and the scoreboard is in the kit. |
+| `docs/specs/SEAT-ROTATION.md` | The frozen spec for rotating Codex and Gemini coding seats under a Claude PM. Everything but the live drill is in the kit. |
 | `docs/DECISIONS.md` | The portable decisions, generalized from the reference implementation. |
 | `protocol/pm-tick.md` | The supervisor protocol, step by step. The protocol of record. |
 | `protocol/packet-TEMPLATE.md` | The unit of work: scope, criteria, invariants, tests, branch. |
@@ -175,8 +175,8 @@ queue is append-only intake and closure lives only in the ledger.
 | `scripts/gate.template.ps1` | The gate skeleton. The binding rule is the load-bearing part. |
 | `scripts/setup-loop.template.ps1` | Arming: tool paths, credentials, execution profile, policy. |
 | `scripts/kit-check.ps1` | The kit's own gate: structural checks that run on every pull request to this repository. Not copied into a target. |
-| `scripts/status-snapshot.template.ps1` | The status plane: a read-only rendering, deterministic given the clock, of the tree into one JSON document, with provenance shas on every section. |
-| `scripts/status-validate.template.ps1` | Gates publication of a snapshot: schema plus semantic checks; the status task refuses to publish on failure. |
+| `scripts/status-snapshot.template.ps1` | The status plane: a read-only rendering, deterministic given the clock, of the tree into one JSON document, with provenance shas on every section. It includes the seat scoreboard. |
+| `scripts/status-validate.template.ps1` | Gates publication of a snapshot: schema plus semantic checks, and the seat scoreboard computed a second time; the status task refuses to publish on failure. |
 | `protocol/plan.schema.json` | The plan of record: every unit of work, its lane and phase, its status, its evidence, its conflicts. Countable, under the gate. |
 | `protocol/agent-profiles.json` | How each agent vendor is launched, restricted and read. Same fields for every vendor (GAL-D46). |
 | `protocol/seats.schema.json` | The seat pool: which logins the loop may use, in what order, at which model and effort. |

@@ -24,6 +24,10 @@
   Each seat of the pool is listed with the live status the cursor holds for it;
   a seat the cursor does not name is ready (GAL-D47). Usage is what the loop last
   read, with the time it was read: this script asks no vendor.
+  The scoreboard (GAL-D55) counts the packets the loop is done with, from the
+  supervisor receipts and reviews on main and on every branch that never merged.
+  The validator computes it again from the same commits, so no figure in it can be
+  typed by hand. It informs the operator; nothing in the loop reads it.
   The empty-tick streak comes from cursor-branch subjects under the GAL-D41
   grammar, and from nothing else in that log.
 
@@ -48,11 +52,15 @@ param(
     # Days added to the projection for a deploy still to come. Zero adds nothing.
     [ValidateRange(0, 365)] [double] $DeployLagDays = 0,
     # Consecutive quiet ticks at which the snapshot raises the starved risk.
-    [ValidateRange(1, 1000)] [int] $StarvedStreak = 4
+    [ValidateRange(1, 1000)] [int] $StarvedStreak = 4,
+    # SCOREBOARD_MIN_PACKETS: a scoreboard row with fewer packets shows no rate.
+    [ValidateRange(1, 100000)] [int] $ScoreboardMinPackets = 10,
+    # For the validator: write the scoreboard alone, computed from the same refs.
+    [switch] $ScoreboardOnly
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$GeneratorVersion = '2.1.0'
+$GeneratorVersion = '2.2.0'
 
 function Stop-Snapshot([string] $Message) { [Console]::Error.WriteLine("status-snapshot: $Message"); exit 2 }
 function G { param([string[]]$a) & git @a 2>$null }
@@ -211,6 +219,104 @@ foreach ($pkt in @($agentReceipts.Keys | Sort-Object)) {
 $carriages = @($supervisorPassed | Where-Object { -not $_.r.packet } | Sort-Object at | ForEach-Object {
     [ordered]@{ merged_at = (Z $_.at); merged_sha = $_.sha; pm_receipt = $_.r.receipt_id }
 })
+# ---------------- scoreboard (GAL-D55) ----------------
+# Every version of every receipt and review counts, on main and on branches that
+# never merged, because a rejected packet leaves its evidence there. A file an agent
+# committed is never the supervisor's evidence, whatever role it claims.
+$cursorBranch = '{{SP:1:CURSOR_BRANCH}}'
+$boardTips = @($mainSha) + @(foreach ($line in @(G @('for-each-ref', "--no-merged=$mainSha", '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin'))) {
+    $sha, $name = $line -split ' ', 2
+    if ($name -cnotin @("refs/heads/$cursorBranch", "refs/remotes/origin/$cursorBranch")) { $sha }
+})
+$boardTips = @($boardTips | Sort-Object -Unique)
+$verdicts = @{}; $reviewed = @{}; $delivered = @{}; $readBlobs = @{}
+$fromAgent = $false; $commitTime = $null
+$history = @($boardTips | & git -c core.quotePath=false log --stdin --raw --no-abbrev --no-renames '--format=commit %ct %an' -- $receiptsDir 2>$null)
+if ($LASTEXITCODE -ne 0) { Stop-Snapshot 'the receipts history could not be read' }
+foreach ($line in $history) {
+    if ($line -cmatch '^commit (\d+) (.*)$') { $commitTime = FromUnix $Matches[1]; $fromAgent = $Matches[2] -clike 'GAL agent (*'; continue }
+    if ($line -cnotmatch '^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [AM]\t(.+)$') { continue }
+    $blob = $Matches[1]; $name = $Matches[2].Substring($receiptsDir.Length)
+    if ($name -cmatch '^(PKT-[\w-]+)\.agent\.json$') { $delivered[$Matches[1]] = $true; continue }
+    if ($fromAgent -or $name -cnotmatch '^[^/]+\.json$' -or $readBlobs.ContainsKey($blob)) { continue }
+    $readBlobs[$blob] = $true
+    try { $r = ((G @('cat-file', 'blob', $blob)) -join "`n") | ConvertFrom-Json } catch { continue }
+    if ($null -eq $r -or -not $r.packet) { continue }
+    $pkt = [string]$r.packet
+    if ($r.schema -ceq 'gal-review-v1') {
+        if (-not $reviewed.ContainsKey($pkt)) { $reviewed[$pkt] = @{} }
+        # One review of a tip counts once; the latest record of it stands.
+        $key = "$($r.tip) $($r.reviewer.vendor)"; $at = ParseZ $r.reviewed_at
+        if (-not $reviewed[$pkt].ContainsKey($key) -or $at -gt $reviewed[$pkt][$key].at) {
+            # A finding marked fixed was counted on the tip that had it, and a rejected one was wrong.
+            $reviewed[$pkt][$key] = [pscustomobject]@{ at = $at; blocking = @($r.findings | Where-Object { $_.severity -ceq 'blocking' -and $_.disposition -cin @('open', 'parked') }).Count }
+        }
+    } elseif ($r.schema -ceq 'gal-gate-receipt-v2' -and $r.generated_by.role -ceq 'supervisor') {
+        if (-not $verdicts.ContainsKey($pkt)) { $verdicts[$pkt] = @() }
+        $verdicts[$pkt] += [pscustomobject]@{ at = (ParseZ $r.timestamp_utc); committed = $commitTime; r = $r }
+    }
+}
+$boardPackets = @(); $notCounted = @()
+foreach ($pkt in @(@($verdicts.Keys) + @($delivered.Keys) | Sort-Object -Unique)) {
+    if ($pkt -ceq [string]$cursor.current_packet) { continue }   # still being worked on
+    $given = @($verdicts[$pkt] | Where-Object { $_ } | Sort-Object at, committed)
+    $named = @($given | Where-Object { @($_.r.agent_runs | Where-Object { $_ }).Count })
+    if (-not $named.Count) { $notCounted += $pkt; continue }
+    $runs = [ordered]@{}
+    foreach ($v in $named) { foreach ($a in @($v.r.agent_runs)) { $runs["$($a.run) $($a.seat) $(Z (ParseZ $a.started_at))"] = $a } }
+    $runs = @($runs.Values | Sort-Object { ParseZ $_.started_at }, { [int]$_.run })
+    # A rejected packet goes back at the hard setting (SEAT-111). It stays under the
+    # setting its first review judged, or the normal setting would only ever show successes.
+    $judged = @(@($named[0].r.agent_runs) | ForEach-Object { "$($_.profile)|$($_.seat)|$($_.model)|$($_.effort)" } | Sort-Object -Unique)
+    $oneSeat = @($runs.seat | Sort-Object -Unique).Count -eq 1
+    $merged = $byPacket.Contains($pkt)
+    $handoffs = 0
+    for ($i = 1; $i -lt $runs.Count; $i++) { if ($runs[$i].seat -cne $runs[$i - 1].seat) { $handoffs++ } }
+    $minutes = 0.0
+    foreach ($a in $runs) { $minutes += ((ParseZ $a.ended_at) - (ParseZ $a.started_at)).TotalMinutes }
+    $boardPackets += [ordered]@{
+        packet = $pkt
+        row = $(if ($oneSeat -and $judged.Count -eq 1) { $judged[0] } else { 'mixed' })
+        merged = $merged
+        accepted_first_review = [bool]($merged -and $given[0].r.all_passed -eq $true -and @($named[0].r.agent_runs).Count -eq $runs.Count)
+        runs = $runs.Count; handoffs = $handoffs
+        gate_failures = @($given | Where-Object { $_.r.all_passed -ne $true }).Count
+        blocking_findings = [int](@($(if ($reviewed.ContainsKey($pkt)) { $reviewed[$pkt].Values })) | Measure-Object blocking -Sum).Sum
+        working_minutes = [int][Math]::Round($minutes)
+        receipts = @($given | ForEach-Object { [string]$_.r.receipt_id })
+    }
+}
+function Measure-Board([object[]] $Packets) {
+    $n = $Packets.Count
+    $total = { param($field) [int](@($Packets | ForEach-Object { $_[$field] }) | Measure-Object -Sum).Sum }
+    $accepted = @($Packets | Where-Object { $_.accepted_first_review }).Count
+    $enough = $n -ge $ScoreboardMinPackets
+    return [ordered]@{
+        packets = $n; merged = @($Packets | Where-Object { $_.merged }).Count; enough_data = $enough
+        accepted_first_review = $accepted
+        accepted_first_review_pct = $(if ($enough) { [int][Math]::Round(100.0 * $accepted / $n) } else { $null })
+        runs = (& $total 'runs')
+        runs_per_packet = $(if ($enough) { [Math]::Round((& $total 'runs') / [double]$n, 2) } else { $null })
+        gate_failures = (& $total 'gate_failures'); blocking_findings = (& $total 'blocking_findings')
+        handoffs = (& $total 'handoffs'); working_minutes = (& $total 'working_minutes')
+    }
+}
+$boardRows = @(foreach ($group in @($boardPackets | Group-Object { $_.row } | Sort-Object { $_.Name -ceq 'mixed' }, Name)) {
+    $part = $(if ($group.Name -ceq 'mixed') { @($null, $null, $null, $null) } else { $group.Name -split '\|' })
+    $row = [ordered]@{ kind = $(if ($group.Name -ceq 'mixed') { 'mixed' } else { 'seat' }); profile = $part[0]; seat = $part[1]; model = $part[2]; effort = $part[3] }
+    $figures = Measure-Board @($group.Group)
+    foreach ($k in $figures.Keys) { $row[$k] = $figures[$k] }
+    $row
+})
+$scoreboard = [ordered]@{
+    min_packets = $ScoreboardMinPackets; read_from = $boardTips
+    rows = $boardRows; packets = $boardPackets; not_counted = $notCounted
+}
+if ($ScoreboardOnly) {
+    [IO.File]::WriteAllText($outFull, ($scoreboard | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+    exit 0
+}
+
 # ---------------- unit status, derived (GAL-D44) ----------------
 # No tick writes plan.json. The plan's stored status is the attended one; the
 # receipts that merged a unit's packets and the packet in flight overlay it.
@@ -415,6 +521,7 @@ $snapshot = [ordered]@{
         queued = @($cursor.queued)
         scheduler = $null   # filled by the status task from the scheduler; the script cannot reach it
     }
+    scoreboard = $scoreboard
     merges = $merges
     halted = $halted
     carriages = $carriages
