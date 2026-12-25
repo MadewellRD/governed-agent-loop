@@ -169,6 +169,7 @@ queue is append-only intake and closure lives only in the ledger.
 | `protocol/packet-TEMPLATE.md` | The unit of work: scope, criteria, invariants, tests, branch. |
 | `protocol/loop-state.schema.json` | The cursor. One mutable record of where the loop is. |
 | `protocol/gate-receipt.schema.json` | The evidence contract, v2 self-attesting. |
+| `protocol/review.schema.json` | A review as a record: who reviewed which tip, and what became of each finding. |
 | `prompts/` | The six stored prompts: gatekeeper, supervisor, decision session, both watchdogs, status. |
 | `scripts/gate.template.ps1` | The gate skeleton. The binding rule is the load-bearing part. |
 | `scripts/setup-loop.template.ps1` | Arming: tool paths, credentials, execution profile, policy. |

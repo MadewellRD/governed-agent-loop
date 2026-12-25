@@ -10,6 +10,7 @@
     { "kit": "protocol/seats.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/seats.schema.json", "branch": "main", "kind": "schema" },
     { "kit": "protocol/loop-state.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/loop-state.schema.json", "branch": "main", "kind": "schema" },
     { "kit": "protocol/gate-receipt.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/gate-receipt.schema.json", "branch": "main", "kind": "schema" },
+    { "kit": "protocol/review.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/review.schema.json", "branch": "main", "kind": "schema" },
     { "kit": "protocol/plan.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/plan.schema.json", "branch": "main", "kind": "schema" },
     { "kit": "protocol/status-snapshot.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/status-snapshot.schema.json", "branch": "main", "kind": "schema" },
     { "kit": "scripts/gate.template.ps1", "target": "scripts/gate.ps1", "branch": "main", "kind": "script" },

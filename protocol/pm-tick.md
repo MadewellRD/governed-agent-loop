@@ -356,6 +356,27 @@ Record a verdict: **accept**, **accept with required changes** (naming them and
 whether they block the merge), or **reject**, with specific reasons. Write the
 review to `{{SP:3:RECEIPTS_DIR}}/<packet>.review.md` in the agent worktree and
 leave it uncommitted: 6a commits it together with the gate receipt (GAL-D39).
+
+**Review across vendors (GAL-D51).** You wrote none of the packet, so your review
+is the one its vendors need. Beside the prose, write
+`{{SP:3:RECEIPTS_DIR}}/<packet>.review.json`, a record that
+`{{SP:1:LOOP_HOME}}/schema/review.schema.json` accepts: your vendor, `pm` as the
+seat, the exact model you run as, the full sha you read, and every finding. Give
+each finding a severity, a location, a reason, whether it is about an invariant,
+and one disposition:
+
+- `fixed`: the tip you name no longer has the problem.
+- `rejected`: the finding is wrong, and `disposition_reason` says why. You cannot
+  reject a blocking finding about an invariant.
+- `parked`: it waits for the operator, with an entry in `{{SP:8:DEC_QUEUE_PATH}}`.
+
+A finding you leave `open` is still true of this tip, so the verdict is reject. A
+blocking finding that is parked also fails the gate, and 5e makes the verdict reject:
+the packet never merges on your word. The review names
+one tip. When the tip moves, read the new tip and write the record again. If you
+committed packet work yourself, which the standing rules forbid, your own review does
+not cover it and the gate says so.
+
 Nothing is committed to the packet branch between here and 6a, so the tip the
 gate binds at step 5 is the tip that merges.
 
@@ -388,7 +409,7 @@ agent's receipt is flagged in the report, and is not a reject on its own (GAL-D2
 5c. From the agent worktree, run through `{{SP:4:EXEC_START}}`:
 
 ```
-pwsh -NoProfile -Command "& ./scripts/seat-container.ps1 -Action Gate -Packet <id> -Image <image in seats.json> -Branch <branch> -DispatchTip <delivered tip> -ReceiptOut {{SP:3:RECEIPTS_DIR}} -Command <each word of {{SP:2:GATE_CMD}}, quoted and separated by commas>"
+pwsh -NoProfile -Command "& ./scripts/seat-container.ps1 -Action Gate -Packet <id> -Image <image in seats.json> -Branch <branch> -DispatchTip <delivered tip> -ReceiptOut {{SP:3:RECEIPTS_DIR}} -Review {{SP:3:RECEIPTS_DIR}}/<packet>.review.json -Command <each word of {{SP:2:GATE_CMD}}, quoted and separated by commas>"
 ```
 
 It passes the gate's exit code on, and copies the gate's new receipt to
@@ -401,7 +422,10 @@ receipt carries the evidence the status plane derives unit status from
 (GAL-D44). Set `GAL_AGENT_RUNS` to the cursor's `runs` as compact JSON. The gate
 fails unless every commit on the packet branch belongs to one run, under that
 run's seat name, or is yours (GAL-D47). For a carriage (8a'), which no agent
-wrote, set neither `GAL_PACKET` nor `GAL_AGENT_RUNS`, and pass `-Packet carriage`.
+wrote, set neither `GAL_PACKET` nor `GAL_AGENT_RUNS`, leave out `-Review`, and pass
+`-Packet carriage`. The gate's own step `cross-vendor-review` blocks unless a
+different vendor than the author's reviewed this exact tip and no blocking finding
+is open (GAL-D51). Without a review there is no merge, and no tick may waive one.
 The gate is long; poll with small log reads rather than waiting synchronously. The gate must
 confirm its preconditions are set (`{{SP:7:EXCLUSIVE_RESOURCES}}` reachable) and
 fail closed if not. The container has no network, so whatever the gate needs must be
@@ -430,8 +454,8 @@ is green on the exact tip.
 
 6a. In the agent worktree, commit the gate receipt preserved at 5f and the review
 written at step 4 together, as one commit, with a path-scoped add of
-`{{SP:3:RECEIPTS_DIR}}/<receipt>.json` and
-`{{SP:3:RECEIPTS_DIR}}/<packet>.review.md` only. That commit touches the receipts
+`{{SP:3:RECEIPTS_DIR}}/<receipt>.json`, `{{SP:3:RECEIPTS_DIR}}/<packet>.review.md`
+and `{{SP:3:RECEIPTS_DIR}}/<packet>.review.json` only. That commit touches the receipts
 directory and nothing else (GAL-D24, GAL-D39): confirm it with
 `git diff --name-only HEAD~1 HEAD` and treat any path outside the receipts
 directory as a gate failure. Because that directory is excluded from the binding

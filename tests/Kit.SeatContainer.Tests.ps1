@@ -143,6 +143,35 @@ Describe 'Seat container arguments (GAL-D53)' {
     }
   }
 
+  It 'hands the review records to the gate, and to nothing else (GAL-D51)' {
+    $one = Join-Path $TestDrive 'one.review.json'; $two = Join-Path $TestDrive 'two.review.json'
+    [System.IO.File]::WriteAllText($one, "{`n  `"tip`": `"abc`",`n  `"reviewed_at`": `"2026-12-24T05:00:00Z`",`n  `"reason`": `"caf$([char]0x00E9)`"`n}`n")
+    [System.IO.File]::WriteAllText($two, '{"tip":"def"}')
+    $ask = @{ Action = 'Args'; Kind = 'gate'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Command = @('tool'); Review = @($one, $two) }
+    $r = Invoke-Driver $ask
+    $r.Exit | Should -Be 0 -Because $r.Out
+    $given = @(@($r.Out | ConvertFrom-Json) | Where-Object { $_ -clike 'GAL_REVIEWS=*' })
+    $given.Count | Should -Be 1
+    $given[0] | Should -BeExactly 'GAL_REVIEWS=[{"tip":"abc","reviewed_at":"2026-12-24T05:00:00Z","reason":"caf\u00E9"},{"tip":"def"}]'
+    $ask.Kind = 'agent'; $ask.SeatProfile = 'codex'
+    $r = Invoke-Driver $ask
+    $r.Exit | Should -Be 0 -Because $r.Out
+    $r.Out | Should -Not -Match 'GAL_REVIEWS'
+  }
+
+  It 'refuses a review that is <Label> (negative control)' -ForEach @(
+    @{ Label = 'missing'; Text = $null; Why = 'names no file' }
+    @{ Label = 'not JSON'; Text = '{'; Why = 'is not JSON' }
+    @{ Label = 'a list'; Text = '[]'; Why = 'is not a JSON object' }
+    @{ Label = 'too long for a command line'; Text = "{`"reason`":`"$('x' * 16000)`"}"; Why = 'the limit is 16000' }
+  ) {
+    $file = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).review.json"
+    if ($null -ne $Text) { [System.IO.File]::WriteAllText($file, $Text) }
+    $r = Invoke-Driver @{ Action = 'Args'; Kind = 'gate'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Command = @('tool'); Review = @($file) }
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match $Why
+  }
+
   It 'mounts the repository read-only, and only for git (SEAT-093)' {
     $git = Get-DriverArg 'git'
     @($git | Where-Object { $_ -cmatch '^type=bind,.+\.git,dst=/src,readonly$' }).Count | Should -Be 1

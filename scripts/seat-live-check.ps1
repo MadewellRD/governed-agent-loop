@@ -363,6 +363,16 @@ $names = @(Get-ChildItem -LiteralPath $receipts -ErrorAction SilentlyContinue | 
 Test-Check 'SEAT-096' 'the gate runs on the returned tip and only its new receipt comes out' ($r.Exit -eq 0 -and $names -ceq 'new.json') "$($r.Out)`n$names"
 $r = Invoke-Driver ($gateGood + @{ Command = @('bash', '-c', 'echo "main=$(git rev-parse main) count=$(git rev-list --count main..HEAD)"') })
 Test-Check 'SEAT-096' 'the gate can tell the packet from the integration branch' ($r.Out -match "main=$base count=[1-9]") $r.Out
+# A real gate script, on a packet with one review: the record crosses the command
+# line of docker, with its quotes, and the step reads it (GAL-D51).
+$reviewFile = Join-Path $ScratchRoot "seat-live-$stamp.review.json"
+[System.IO.File]::WriteAllText($reviewFile, (ConvertTo-Json -Depth 5 -InputObject ([ordered]@{
+    schema = 'gal-review-v1'; packet = $goodId; reviewer = [ordered]@{ vendor = 'anthropic'; seat = 'pm'; model = 'claude-opus-5-6' }
+    tip = $tip; reviewed_at = '2026-12-24T05:00:00Z'
+    findings = @([ordered]@{ severity = 'advisory'; location = 'b.txt:1'; reason = 'It says "b", not ''B'' \ twice.'; invariant = $false; disposition = 'rejected'; disposition_reason = 'As asked.' })
+})))
+$r = Invoke-Driver ($gateGood + @{ Review = @($reviewFile); Command = @('pwsh', '-NoProfile', '-Command', '$x = @(ConvertFrom-Json $env:GAL_REVIEWS -NoEnumerate); "count=$($x[0].Count) tip=$($x[0][0].tip) reason=$($x[0][0].findings[0].reason)"') })
+Test-Check 'SEAT-072' 'the review reaches the gate as it was written' ($r.Out -match "count=1 tip=$tip" -and $r.Out.Contains('reason=It says "b", not ''B'' \ twice.')) $r.Out
 $r = Invoke-Driver ($gateGood + @{ Command = @('bash', '-c', 'touch /etc/x') })
 Test-Check 'SEAT-096' 'a test that writes outside the work folder fails the gate' ($r.Exit -ne 0 -and $r.Exit -lt 90 -and $r.Out -match 'Read-only') $r.Out
 $r = Invoke-Driver ($gateGood + @{ Command = @('bash', '-c', 'ls -A /seat | wc -l | sed s/^/seat=/; ls /sys/class/net | tr "\n" " "; curl -s -m 5 https://chatgpt.com/ || echo offline') })

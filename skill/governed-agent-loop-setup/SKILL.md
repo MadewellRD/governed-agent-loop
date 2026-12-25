@@ -152,6 +152,7 @@ with the swap-point tokens you resolved in step 1:
 | `protocol/seats.schema.json` | `{{SP:1:LOOP_HOME}}/schema/seats.schema.json` |
 | `protocol/loop-state.schema.json` | `{{SP:1:LOOP_HOME}}/schema/loop-state.schema.json` |
 | `protocol/gate-receipt.schema.json` | `{{SP:1:LOOP_HOME}}/schema/gate-receipt.schema.json` |
+| `protocol/review.schema.json` | `{{SP:1:LOOP_HOME}}/schema/review.schema.json` |
 | `protocol/plan.schema.json` | `{{SP:1:LOOP_HOME}}/schema/plan.schema.json` |
 | `protocol/status-snapshot.schema.json` | `{{SP:1:LOOP_HOME}}/schema/status-snapshot.schema.json` |
 | `scripts/gate.template.ps1` | `scripts/gate.ps1`, SWAP 2 and SWAP 7 blocks filled |

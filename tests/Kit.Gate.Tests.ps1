@@ -47,9 +47,9 @@ BeforeAll {
 
   function Invoke-Gate {
     param([string] $Repo, [hashtable] $Params = @{}, [hashtable] $Environment = @{})
-    $vars = @{ GAL_ROLE = 'supervisor'; GAL_IDENTITY = 'gate-test'; GAL_JOB_ID = $null; GAL_PACKET = $null; GAL_UNIT = $null; GAL_UNIT_CLOSES = $null; GAL_AGENT_RUNS = $null; TEST_DATABASE_URL = 'postgres://gate-test.invalid/db' }
+    $vars = @{ GAL_ROLE = 'supervisor'; GAL_IDENTITY = 'gate-test'; GAL_JOB_ID = $null; GAL_PACKET = $null; GAL_UNIT = $null; GAL_UNIT_CLOSES = $null; GAL_AGENT_RUNS = $null; GAL_REVIEWS = $null; TEST_DATABASE_URL = 'postgres://gate-test.invalid/db' }
     foreach ($k in $Environment.Keys) { $vars[$k] = $Environment[$k] }
-    $p = @{ ToolchainName = ''; MainBranch = 'main'; SupervisorIdentity = 'gate-test <gate-test@example.invalid>' }
+    $p = @{ ToolchainName = ''; MainBranch = 'main'; SupervisorIdentity = 'gate-test <gate-test@example.invalid>'; SupervisorPaths = @('ops/pm/', 'bookkeeping.md') }
     foreach ($k in $Params.Keys) { $p[$k] = $Params[$k] }
     $saved = @{}
     foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
@@ -84,6 +84,64 @@ BeforeAll {
   }
 
   $passSteps = New-StepsFile 'pass' @(@{ name = 'git-version'; blocking = $true; run = '& git --version' })
+
+  # main, then a packet branch: one supervisor bookkeeping commit, two commits
+  # by codex-a, one by gemini-a. HEAD is the delivered tip.
+  function Add-Commit([string] $Repo, [string] $File, [string] $Author) {
+    [System.IO.File]::WriteAllText((Join-Path $Repo $File), "$File`n")
+    Invoke-Git $Repo add -- $File
+    if ($Author) { Invoke-Git $Repo commit -q -m "add $File" "--author=$Author" } else { Invoke-Git $Repo commit -q -m "add $File" }
+    return (Invoke-Git $Repo rev-parse HEAD)
+  }
+  function New-Run([int] $Number, [string] $Seat, [string] $Before, [string] $After, [string] $Outcome) {
+    $codex = $Seat -like 'codex-*'
+    [ordered]@{
+      run = $Number; seat = $Seat; profile = $(if ($codex) { 'codex' } else { 'antigravity' })
+      model = $(if ($codex) { 'gpt-6.3-astra' } else { 'gemini-4-neon-high' }); effort = $(if ($codex) { 'medium' } else { 'high' })
+      job_id = "job-$Number"; started_at = "2026-12-24T0${Number}:00:00Z"; ended_at = "2026-12-24T0${Number}:30:00Z"
+      tip_before = $Before; tip_after = $After; outcome = $Outcome; checkpoint_ref = $null
+    }
+  }
+  # A review as step 4 writes it. $Edit changes it before it is written.
+  function New-Review([string] $Tip, [object[]] $Findings = @(), [scriptblock] $Edit = {}) {
+    $review = [ordered]@{
+      schema = 'gal-review-v1'; packet = 'PKT-050'
+      reviewer = [ordered]@{ vendor = 'anthropic'; seat = 'pm'; model = 'claude-opus-5-6' }
+      tip = $Tip; reviewed_at = '2026-12-24T05:00:00Z'; findings = @($Findings)
+    }
+    $null = & $Edit $review
+    return $review
+  }
+  function New-Finding([string] $Severity, [string] $Disposition, [bool] $Invariant = $false, [string] $Why = 'Because.') {
+    $f = [ordered]@{ severity = $Severity; location = 'a1.txt:1'; reason = 'It is wrong.'; invariant = $Invariant; disposition = $Disposition }
+    if ($Why) { $f.disposition_reason = $Why }
+    return $f
+  }
+  function New-PacketRepo([string] $Name) {
+    $repo = New-ScratchRepo $Name
+    Invoke-Git $repo branch -M main
+    Invoke-Git $repo switch -q -c agent/packet
+    $cut = Add-Commit $repo 'bookkeeping.md' ''
+    $a1 = Add-Commit $repo 'a1.txt' 'GAL agent (codex-a) <agent@gal.invalid>'
+    $a2 = Add-Commit $repo 'a2.txt' 'GAL agent (codex-a) <agent@gal.invalid>'
+    $b1 = Add-Commit $repo 'b1.txt' 'GAL agent (gemini-a) <agent@gal.invalid>'
+    [pscustomobject]@{ Repo = $repo; Cut = $cut; A1 = $a1; A2 = $a2; B1 = $b1; Runs = @((New-Run 1 'codex-a' $cut $a2 'quota'), (New-Run 2 'gemini-a' $a2 $b1 'ended')) }
+  }
+  function Invoke-PacketGate($Packet, $Runs, [hashtable] $More = @{}) {
+    $text = if ($null -eq $Runs) { $null } elseif ($Runs -is [string]) { $Runs } else { ConvertTo-Json -InputObject @($Runs) -Depth 5 -Compress }
+    $tip = Invoke-Git $Packet.Repo rev-parse HEAD
+    $vars = @{ GAL_PACKET = 'PKT-050'; GAL_AGENT_RUNS = $text; GAL_REVIEWS = (ConvertTo-Json -InputObject @(New-Review $tip) -Depth 6 -Compress) }
+    foreach ($k in $More.Keys) { $vars[$k] = $More[$k] }
+    Invoke-Gate $Packet.Repo @{ StepsFile = $passSteps } $vars
+  }
+  function Assert-Refused($Result, [string] $Pattern) {
+    $Result.Exit | Should -Be 1
+    $Result.Receipt.preconditions.agent_runs_cover_packet | Should -BeFalse
+    $Result.Receipt.all_passed | Should -BeFalse
+    $Result.Receipt.agent_runs | Should -BeNullOrEmpty
+    $Result.Receipt.agent_runs_problem | Should -Match $Pattern
+    Test-Receipt $Result.Text | Should -BeTrue
+  }
 }
 
 Describe 'Gate binding' {
@@ -304,50 +362,6 @@ Describe 'Gate preconditions and fields' {
 
 Describe 'Gate agent runs (GAL-D47)' {
 
-  BeforeAll {
-    # main, then a packet branch: one supervisor bookkeeping commit, two commits
-    # by codex-a, one by gemini-a. HEAD is the delivered tip.
-    function Add-Commit([string] $Repo, [string] $File, [string] $Author) {
-      [System.IO.File]::WriteAllText((Join-Path $Repo $File), "$File`n")
-      Invoke-Git $Repo add -- $File
-      if ($Author) { Invoke-Git $Repo commit -q -m "add $File" "--author=$Author" } else { Invoke-Git $Repo commit -q -m "add $File" }
-      return (Invoke-Git $Repo rev-parse HEAD)
-    }
-    function New-Run([int] $Number, [string] $Seat, [string] $Before, [string] $After, [string] $Outcome) {
-      $codex = $Seat -like 'codex-*'
-      [ordered]@{
-        run = $Number; seat = $Seat; profile = $(if ($codex) { 'codex' } else { 'antigravity' })
-        model = $(if ($codex) { 'gpt-6.3-astra' } else { 'gemini-4-neon-high' }); effort = $(if ($codex) { 'medium' } else { 'high' })
-        job_id = "job-$Number"; started_at = "2026-12-24T0${Number}:00:00Z"; ended_at = "2026-12-24T0${Number}:30:00Z"
-        tip_before = $Before; tip_after = $After; outcome = $Outcome; checkpoint_ref = $null
-      }
-    }
-    function New-PacketRepo([string] $Name) {
-      $repo = New-ScratchRepo $Name
-      Invoke-Git $repo branch -M main
-      Invoke-Git $repo switch -q -c agent/packet
-      $cut = Add-Commit $repo 'bookkeeping.md' ''
-      $a1 = Add-Commit $repo 'a1.txt' 'GAL agent (codex-a) <agent@gal.invalid>'
-      $a2 = Add-Commit $repo 'a2.txt' 'GAL agent (codex-a) <agent@gal.invalid>'
-      $b1 = Add-Commit $repo 'b1.txt' 'GAL agent (gemini-a) <agent@gal.invalid>'
-      [pscustomobject]@{ Repo = $repo; Cut = $cut; A1 = $a1; A2 = $a2; B1 = $b1; Runs = @((New-Run 1 'codex-a' $cut $a2 'quota'), (New-Run 2 'gemini-a' $a2 $b1 'ended')) }
-    }
-    function Invoke-PacketGate($Packet, $Runs, [hashtable] $More = @{}) {
-      $text = if ($null -eq $Runs) { $null } elseif ($Runs -is [string]) { $Runs } else { ConvertTo-Json -InputObject @($Runs) -Depth 5 -Compress }
-      $vars = @{ GAL_PACKET = 'PKT-050'; GAL_AGENT_RUNS = $text }
-      foreach ($k in $More.Keys) { $vars[$k] = $More[$k] }
-      Invoke-Gate $Packet.Repo @{ StepsFile = $passSteps } $vars
-    }
-    function Assert-Refused($Result, [string] $Pattern) {
-      $Result.Exit | Should -Be 1
-      $Result.Receipt.preconditions.agent_runs_cover_packet | Should -BeFalse
-      $Result.Receipt.all_passed | Should -BeFalse
-      $Result.Receipt.agent_runs | Should -BeNullOrEmpty
-      $Result.Receipt.agent_runs_problem | Should -Match $Pattern
-      Test-Receipt $Result.Text | Should -BeTrue
-    }
-  }
-
   It 'names both seats and the commits each produced (SEAT-060, SEAT-061)' {
     $p = New-PacketRepo 'runs-two'
     $r = Invoke-PacketGate $p $p.Runs
@@ -434,6 +448,138 @@ Describe 'Gate agent runs (GAL-D47)' {
       $r.Receipt.preconditions.PSObject.Properties.Name | Should -Not -Contain 'agent_runs_cover_packet'
       Test-Receipt $r.Text | Should -BeTrue
     }
+  }
+}
+
+Describe 'Gate cross-vendor review (GAL-D51)' {
+
+  BeforeAll {
+    $reviewSchema = [System.IO.File]::ReadAllText((Join-Path $root 'protocol/review.schema.json'))
+    $packet = New-PacketRepo 'review'
+    function Invoke-ReviewGate($Reviews, [hashtable] $More = @{}, $Of = $packet) {
+      $text = if ($null -eq $Reviews) { $null } elseif ($Reviews -is [string]) { $Reviews } else { ConvertTo-Json -InputObject @($Reviews) -Depth 6 -Compress }
+      $vars = @{ GAL_REVIEWS = $text }
+      foreach ($k in $More.Keys) { $vars[$k] = $More[$k] }
+      $r = Invoke-PacketGate $Of $Of.Runs $vars
+      Test-Receipt $r.Text | Should -BeTrue
+      $step = @($r.Receipt.steps | Where-Object name -CEQ 'cross-vendor-review')
+      $step.Count | Should -Be 1
+      $step[0].blocking | Should -BeTrue
+      return [pscustomobject]@{ Exit = $r.Exit; Output = $r.Output; Receipt = $r.Receipt; Step = $step[0] }
+    }
+    function Assert-Blocked($Result, [string] $Pattern) {
+      $Result.Exit | Should -Be 1
+      $Result.Step.passed | Should -BeFalse
+      $Result.Step.note | Should -Match $Pattern
+      $Result.Receipt.gating_steps_failed | Should -Be 1
+      $Result.Receipt.all_passed | Should -BeFalse
+    }
+  }
+
+  It 'passes work by two vendors that a third reviewed at this tip (SEAT-070)' {
+    $r = Invoke-ReviewGate @(New-Review $packet.B1 @((New-Finding 'blocking' 'fixed' $true), (New-Finding 'advisory' 'parked')))
+    $r.Exit | Should -Be 0 -Because $r.Output
+    $r.Step.passed | Should -BeTrue
+    $r.Receipt.written_by -join ' ' | Should -BeExactly 'google openai'
+    @($r.Receipt.reviews).Count | Should -Be 1
+    "$($r.Receipt.reviews[0].vendor) $($r.Receipt.reviews[0].seat) $($r.Receipt.reviews[0].findings) $($r.Receipt.reviews[0].blocking)" | Should -BeExactly 'anthropic pm 2 1'
+    $r.Receipt.reviews[0].tip | Should -BeExactly $packet.B1
+  }
+
+  It 'fails when the review is missing or empty (SEAT-072, negative control)' {
+    foreach ($none in $null, '[]') { Assert-Blocked (Invoke-ReviewGate $none) 'no review was given' }
+  }
+
+  It 'fails when the review names another tip (SEAT-072, negative control)' {
+    Assert-Blocked (Invoke-ReviewGate @(New-Review $packet.A2)) "is of tip $($packet.A2)"
+  }
+
+  It 'fails when a review comes from the author''s vendor, and passes with a second one (SEAT-070, SEAT-072)' {
+    $codex = New-Review $packet.B1 @() { param($r) $r.reviewer.vendor = 'openai'; $r.reviewer.seat = 'codex-b'; $r.reviewer.model = 'gpt-6.3-astra' }
+    $gemini = New-Review $packet.B1 @() { param($r) $r.reviewer.vendor = 'google'; $r.reviewer.seat = 'gemini-a'; $r.reviewer.model = 'gemini-4-neon-high' }
+    Assert-Blocked (Invoke-ReviewGate @($codex)) 'work by openai was reviewed only by openai'
+    # A mixed packet needs both reviews, each covering the other's work.
+    $r = Invoke-ReviewGate @($codex, $gemini)
+    $r.Exit | Should -Be 0 -Because $r.Output
+    @($r.Receipt.reviews).Count | Should -Be 2
+  }
+
+  It 'lets a <Severity> finding that is <Disposition> pass: <Pass> (SEAT-072, SEAT-073)' -ForEach @(
+    @{ Severity = 'blocking'; Disposition = 'fixed'; Invariant = $true; Pass = $true }
+    @{ Severity = 'blocking'; Disposition = 'rejected'; Invariant = $false; Pass = $true }
+    @{ Severity = 'advisory'; Disposition = 'rejected'; Invariant = $true; Pass = $true }
+    @{ Severity = 'advisory'; Disposition = 'parked'; Invariant = $false; Pass = $true }
+    @{ Severity = 'blocking'; Disposition = 'open'; Invariant = $false; Pass = $false; Why = 'has no disposition' }
+    @{ Severity = 'advisory'; Disposition = 'open'; Invariant = $false; Pass = $false; Why = 'has no disposition' }
+    @{ Severity = 'blocking'; Disposition = 'parked'; Invariant = $true; Pass = $false; Why = 'waits for the operator' }
+    @{ Severity = 'blocking'; Disposition = 'rejected'; Invariant = $true; Pass = $false; Why = 'only the operator may reject it' }
+  ) {
+    $r = Invoke-ReviewGate @(New-Review $packet.B1 @(New-Finding $Severity $Disposition $Invariant))
+    if ($Pass) { $r.Exit | Should -Be 0 -Because $r.Output } else { Assert-Blocked $r $Why }
+  }
+
+  It 'fails on a record it cannot trust: <Label> (negative control)' -ForEach @(
+    @{ Label = 'not JSON'; Edit = $null; Why = 'not JSON' }
+    @{ Label = 'another packet'; Edit = { param($r) $r.packet = 'PKT-049' }; Why = 'of packet PKT-049' }
+    @{ Label = 'a seat of another vendor'; Edit = { param($r) $r.reviewer.vendor = 'google' }; Why = 'do not match' }
+    @{ Label = 'no model'; Edit = { param($r) $r.reviewer.Remove('model') }; Why = 'no valid model' }
+    @{ Label = 'no findings list'; Edit = { param($r) $r.Remove('findings') }; Why = 'no list of findings' }
+    @{ Label = 'a finding with no location'; Edit = { param($r) $r.findings = @(New-Finding 'advisory' 'fixed'); $r.findings[0].location = '' }; Why = 'no valid location' }
+    @{ Label = 'a rejection with no reason'; Edit = { param($r) $r.findings = @(New-Finding 'advisory' 'rejected' $false '') }; Why = 'no valid disposition_reason' }
+    @{ Label = 'a finding that hides whether it is about an invariant'; Edit = { param($r) $r.findings = @(New-Finding 'blocking' 'rejected'); $r.findings[0].Remove('invariant') }; Why = 'about an invariant' }
+  ) {
+    $given = if ($Edit) { @(New-Review $packet.B1 @() $Edit) } else { '{{' }
+    Assert-Blocked (Invoke-ReviewGate $given) $Why
+  }
+
+  It 'counts packet work by the supervisor as written by its vendor, which its own review cannot cover' {
+    $p = New-PacketRepo 'review-own-work'
+    $null = New-Item -ItemType Directory -Path (Join-Path $p.Repo 'src')
+    $tip = Add-Commit $p.Repo 'src/fix.txt' ''
+    $r = Invoke-ReviewGate @(New-Review $tip) @{} $p
+    Assert-Blocked $r 'work by anthropic was reviewed only by anthropic'
+    $r.Receipt.written_by -join ' ' | Should -BeExactly 'anthropic google openai'
+    $codex = New-Review $tip @() { param($x) $x.reviewer.vendor = 'openai'; $x.reviewer.seat = 'codex-b'; $x.reviewer.model = 'gpt-6.3-astra' }
+    (Invoke-ReviewGate @((New-Review $tip), $codex) @{} $p).Exit | Should -Be 0
+  }
+
+  It 'does not apply to <Label>, and the receipt names the condition and the decision (SEAT-075, GAL-D20)' -ForEach @(
+    @{ Label = 'an agent''s own gate run'; Vars = @{ GAL_ROLE = 'agent' }; Why = "role 'agent'" }
+    @{ Label = 'an operator''s gate run'; Vars = @{ GAL_ROLE = 'operator' }; Why = "role 'operator'" }
+    @{ Label = 'a gate outside a packet'; Vars = @{ GAL_PACKET = $null; GAL_AGENT_RUNS = $null }; Why = 'outside a packet' }
+  ) {
+    $r = Invoke-ReviewGate $null $Vars
+    $r.Exit | Should -Be 0 -Because $r.Output
+    $r.Step.note | Should -Match '^not applicable \(GAL-D51\)'
+    $r.Step.note | Should -Match $Why
+    $r.Receipt.reviews | Should -BeNullOrEmpty
+  }
+
+  It 'has a schema that takes the same records and refuses the same rejections (SEAT-071)' {
+    $tip = $packet.B1
+    $takes = { param($Review) Test-Json -Json (ConvertTo-Json $Review -Depth 6) -Schema $reviewSchema -ErrorAction SilentlyContinue }
+    & $takes (New-Review $tip) | Should -BeTrue
+    & $takes (New-Review $tip @((New-Finding 'blocking' 'fixed' $true), (New-Finding 'blocking' 'rejected'), (New-Finding 'advisory' 'open' $false ''))) | Should -BeTrue
+    & $takes (New-Review $tip @(New-Finding 'blocking' 'rejected' $true)) | Should -BeFalse
+    & $takes (New-Review $tip @(New-Finding 'advisory' 'rejected' $false '')) | Should -BeFalse
+    foreach ($field in 'severity', 'location', 'reason', 'disposition') {
+      $f = New-Finding 'advisory' 'fixed'; $f.Remove($field)
+      & $takes (New-Review $tip @($f)) | Should -BeFalse -Because $field
+    }
+    foreach ($field in 'vendor', 'seat', 'model') {
+      & $takes (New-Review $tip @() { param($r) $r.reviewer.Remove($field) }) | Should -BeFalse -Because $field
+    }
+  }
+
+  It 'is asked for by the protocol, which commits the record with the receipt and waives it nowhere (SEAT-074)' {
+    $tick = [System.IO.File]::ReadAllText((Join-Path $root 'protocol/pm-tick.md'))
+    $step4 = [regex]::Match($tick, '(?s)\n## Step 4: .*?\n## Step 5: ').Value
+    $step5 = [regex]::Match($tick, '(?s)\n## Step 5: .*?\n## Step 6: ').Value
+    $step6 = [regex]::Match($tick, '(?s)\n## Step 6: .*?\n## Step 7: ').Value
+    $step4 | Should -Match ([regex]::Escape('<packet>.review.json'))
+    $step5 | Should -Match ([regex]::Escape('-Review {{SP:3:RECEIPTS_DIR}}/<packet>.review.json'))
+    $step5 | Should -Match 'Without a review there is no merge'
+    $step6 | Should -Match ([regex]::Escape('<packet>.review.json'))
   }
 }
 
