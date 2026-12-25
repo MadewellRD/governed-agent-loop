@@ -75,8 +75,8 @@ You need all of these. Most first installs stall on the third and fourth.
 5. **At least one coding seat, and Docker.** A seat is a paid login to Codex or
    Antigravity (Gemini) that the loop hands packets to. It runs in a locked-down
    container on the machine that holds the repository, and you log it in once,
-   inside that container. A second seat from the same vendor is allowed only when
-   you record that the vendor's terms permit it.
+   inside that container. A second seat from the same vendor needs its own account,
+   and is used only when you record that the vendor's terms permit it (GAL-D52).
 6. **Claude scheduled tasks** on your account, and a decision about which model
    each of the six tasks uses. You name the models; the setup never picks them.
 7. **PowerShell 7 and git** on the machine that holds the repository.
@@ -108,8 +108,8 @@ defaults are fine for a first loop. The ones only you can answer:
   and for hard packets, the commands your packets usually need, and the timeout;
 - your time zone and the model for each of the six tasks;
 - anything the gate needs exactly one of, such as a test database or a port;
-- your project's hard invariants and the file that holds your agent rules (`AGENTS.md`
-  unless you say otherwise).
+- your project's hard invariants. They go into `AGENTS.md`, the one rules file that
+  Claude and every coding agent read.
 
 ### 3. The skill resolves the prompts
 
@@ -133,11 +133,26 @@ It does not merge anything and does not create any scheduled task. If a
 precondition fails it stops before creating anything and prints the line.
 Running it twice changes nothing.
 
+It also stops if your project already has a `CLAUDE.md` with rules in it. Two rules
+files would tell Claude and the coding agents different things. Move the text to
+`AGENTS.md`, delete `CLAUDE.md`, merge that, and run it again. Setup then writes a
+`CLAUDE.md` that only points at `AGENTS.md`.
+
 **Your step:** review `ops/arm-gal` and merge it into main through your normal
 pull request and gate. The loop reads everything except the cursor from main, so
 nothing works until this lands.
 
-### 5. Create the supervisor and verify its pin
+### 5. Log your coding seats in
+
+**Your step:** the skill gives you one `docker run` command for each seat. Run it in
+your own terminal and sign in with that seat's account. Never paste a sign-in code
+into the chat. For a Gemini seat you also answer Google's data-use question yourself,
+and check that telemetry and AI credits are off.
+
+The skill then checks that each login works and that no other container can reach it.
+This starts no model run, so it uses none of your allowance.
+
+### 6. Create the supervisor and verify its pin
 
 The skill creates the supervisor task on an hourly schedule, with automatic
 approval, not bound to your computer where the substrate allows it (GAL-D33).
@@ -154,7 +169,7 @@ Exit 0 and a line `PIN tick <hex>` means the stored prompt is the pinned one.
 Anything else means the task holds the wrong text; fix the task before going on.
 Without a matching pin, every tick refuses at step 0.
 
-### 6. Create the other five tasks
+### 7. Create the other five tasks
 
 Decision digest, both watchdogs and status first, then the gatekeeper last. The
 skill reads back each task's schedule, model, approval mode and device binding
@@ -166,7 +181,7 @@ later step, allowed only after the gatekeeper has been seen to skip correctly,
 runs with automatic approval and is not device-bound, all checked against the
 scheduler (GAL-D35).
 
-### 7. Write and queue the first packet
+### 8. Write and queue the first packet
 
 You and the session write `ops/pm/packets/PKT-001.md` from the template, on a
 branch cut from main, and merge it through the gate. Keep it tiny: one module,
@@ -174,7 +189,7 @@ criteria the gate can prove, no new shared resources. Then, in the cursor
 worktree, add `PKT-001` as the first `queued` entry of `loop-state.json` and
 commit it on the loop branch. That is the last manual write.
 
-### 8. Verification
+### 9. Verification
 
 The skill checks every item in step 6 of the setup skill and reports the
 evidence: every referenced path exists, the gate writes a receipt whose hash
@@ -203,7 +218,8 @@ queue is intake only; the ledger is where an item closes (GAL-D15).
 **Glance at the alerts and the status page.** The watchdogs say one quiet line
 when the loop is alive and push an alert when the supervisor has been silent
 longer than its threshold. The status page shows the plan, what is in flight and
-the last merges, computed fresh from the tree each run.
+the last merges, and for each coding seat whether it is ready, when it is back and what
+it had used when last checked, computed fresh from the tree each run.
 
 When you want to know what the loop did, read the loop branch's commit history:
 one `cursor: tick` commit per run, with the result class in the subject

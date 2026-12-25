@@ -206,7 +206,7 @@ A script classifies each terminal job from structured evidence. The supervisor n
 
 ## 5. Proposed ledger entries
 
-Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets, as in GAL-D(52), because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
+Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
 
 | Id | Question | Disposition | Rejected, and why |
 | --- | --- | --- | --- |
@@ -216,7 +216,7 @@ Seven new entries carry these rules into the kit. Until its entry is in `docs/DE
 | GAL-D49 | What happens to unfinished work at exhaustion? | A local checkpoint commit, then the next seat continues in the same worktree. `attempt` does not rise. | Restarting the packet: it pays twice. Committing to the packet branch: scratch files would reach main. |
 | GAL-D50 | How does a cooling seat come back? | `wake_at` in the cursor, read by the gatekeeper, then a probe. Amends GAL-D34 and GAL-D40. | A sleeping process: it dies on reboot and nothing notices. |
 | GAL-D51 | Who may review an agent’s work? | A different vendor, as a blocking gate step. No reviewer means wait. | Advisory review: it would be skipped when seats are short, which is when mistakes are likely. |
-| GAL-D(52) | When may a pool hold two seats of one vendor? | When the target’s operator records that the seats are their own and the vendor permits it. | Leaving it unsaid: the kit is public, and adopters would inherit an account risk unknowingly. |
+| GAL-D52 | When may a pool hold two seats of one vendor? | When the target’s operator records that the seats are their own and the vendor permits it. | Leaving it unsaid: the kit is public, and adopters would inherit an account risk unknowingly. |
 
 ### TRACEABILITY rows
 
@@ -230,7 +230,7 @@ Each anchor is text the artifact must contain word for word.
 | GAL-D49 | `protocol/pm-tick.md` | Checkpoint before failover | operative |
 | GAL-D50 | `prompts/gatekeeper.prompt.md` | wake_at has passed or cannot be read | operative |
 | GAL-D51 | `scripts/gate.template.ps1` | cross-vendor-review | operative |
-| GAL-D(52) | `skill/governed-agent-loop-setup/SKILL.md` | each seat is the operator’s own | operative |
+| GAL-D52 | `skill/governed-agent-loop-setup/SKILL.md` | each seat is the operator’s own | operative |
 
 ## 6. Work items and gates
 
@@ -246,7 +246,7 @@ Eleven items deliver the plan, with live verification first so that nothing is b
 | SG3 | Before the live drill | S00 to S08 are merged, both kit checks pass on `main`, and nMCP is reachable from the cloud | Claude |
 | SG4 | End of plan | S10 is merged, the S09 evidence is posted and every requirement maps to a passing test or drill result | The operator |
 
-Freezing the spec ratifies GAL-D46 to GAL-D(52) as worded in section 5. Pull requests that match it merge at SG2; any departure comes back to the operator.
+Freezing the spec ratifies GAL-D46 to GAL-D52 as worded in section 5. Pull requests that match it merge at SG2; any departure comes back to the operator.
 
 ### Items
 
@@ -260,7 +260,7 @@ Freezing the spec ratifies GAL-D46 to GAL-D(52) as worded in section 5. Pull req
 | S05 | `kit/s05-failover` | `pm-tick.md`, tick prompt and gatekeeper changes, `seat-wait`, GAL-D49 and GAL-D50 | 041, 043 to 047, 050 to 055 | S04 |
 | S06 | `kit/s06-cross-review` | Review schema, Codex reviewer dispatch, blocking gate step, GAL-D51 | 070 to 075 | S05 |
 | S07 | `kit/s07-seat-status` | Seat panel in the snapshot, its schema and the page | 063 | S03 |
-| S08 | `kit/s08-setup` | Skill, `setup-loop`, quickstart, `AGENTS.md` generation, GAL-D(52) | 002, 011, 012, 015 | S06, S07 |
+| S08 | `kit/s08-setup` | Skill, `setup-loop`, quickstart, `AGENTS.md` generation, GAL-D52 | 002, 011, 012, 015 | S06, S07 |
 | S09 | Pilot repo | Rotation drill on `gal-pilot`, with Codex as the first coding seat | 044 and end to end | SG3 |
 | S10 | kit/s10-scoreboard | Scoreboard in the snapshot, its schema, the validator and the page | 080 to 084 | S09 |
 
@@ -395,7 +395,7 @@ The Gemini seat runs Google's Antigravity CLI, `agy`. Since June 18, 2026, Gemin
 | SEAT-040, 041, 047 | Checkpoints, handoff and lock cleanup happen in a linked worktree | The same rules apply inside the packet's work volume, run by a container with no network |
 | SEAT-044 | Handoffs between Codex and Claude | Also to and from Gemini |
 | SEAT-070 | Two vendors | Unchanged rule. Claude as supervisor reviews Gemini work, and a Gemini seat may review Claude or Codex work. |
-| SG0-D1, GAL-D(52) | OpenAI and Anthropic | Google as well: one Gemini seat needs no entry, a second does |
+| SG0-D1, GAL-D52 | OpenAI and Anthropic | Google as well: one Gemini seat needs no entry, a second does |
 | SG0-D2 | Codex A, Codex B, then Claude | SEAT-105 |
 | S01 fallback | WSL2 | This amendment |
 | S01 checks 1 and 3 to 5 | Windows binary and sandbox | The Linux image |

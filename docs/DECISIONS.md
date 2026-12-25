@@ -1442,6 +1442,27 @@ Reasoning:   Advice is skipped when time or seats are short, which is when
              second run of the same vendor is weaker evidence than another
              vendor's first.
 
+### GAL-D52: Two seats of one vendor need the operator's recorded decision
+Date:        2026-12-23
+Decider:     Operator (SEATROT, frozen at SG0)
+Origin:      SEATROT, frozen at SG0. Vendor terms forbid getting around limits
+             or sharing an entitlement, and do not all say whether one person
+             may take turns between two paid seats of their own.
+Question:    When may a pool hold two seats of one vendor?
+Options:     (a) Whenever the operator adds one; the risk goes unsaid.
+             (b) When the target's operator records that the seats are their own
+                 and the vendor permits this use.
+Disposition: (b). The seat's terms_decision in seats.json names an entry in the
+             target's own ledger, decided by the operator, which states that
+             each seat is the operator's own and that the vendor permits this
+             use, with any condition the vendor set. Selection passes over the
+             further seat while that entry is missing. A vendor's first seat
+             needs no entry. An entry of this kit never counts as that decision.
+Reasoning:   The kit is public, and whoever adopts it would otherwise take on
+             an account risk without knowing. Only the operator can ask the
+             vendor, and the answer can differ between plans, so it belongs in
+             the target and not here.
+
 ### GAL-D53: One locked-down container holds every coding agent
 Date:        2026-12-24
 Decider:     Operator (SEATROT amendment A1)

@@ -77,15 +77,18 @@ portable. For each, the token names you will resolve are listed.
    and for hard packets (ask the user to name them; do not pick). Offer
    the example in `protocol/seats.schema.json` as the reference. A seat id is a
    label such as `codex-a`, never an email, a name or an account id. A second seat
-   of one vendor needs a ledger entry by the user, saying each seat is their own and
-   the vendor permits this use; put its id in `terms_decision`. `credits` is false
+   of one vendor needs an entry in the target's ledger, decided by the user, saying
+   that each seat is the operator's own and the vendor permits this use (GAL-D52).
+   Ask how they know, and write down any condition the vendor set. Put the entry's id
+   in `terms_decision`; without it that seat is passed over. `credits` is false
    unless the user says that seat may spend paid credits. The grant is the commands
    a packet usually needs beyond the base grant in `agent-profiles.json`, each in
    backticks and separated by a comma and a space, or `none`. The gate command is
    always granted, so the agent can self-gate (rule 8). The user logs each seat in,
-   inside the seat container; never do that for them. For an `antigravity` seat, ask
+   inside the seat container, in step 3a; never do that for them. For an `antigravity` seat, ask
    the user to read back from its `/config` screen that telemetry and AI credits are
-   both off before it sees private code, and do not go on until they have.
+   both off before it sees private code, and do not go on until they have. Step 3a has
+   the commands.
 6. **Scheduler** (`{{TICK_TASK_NAME}}`, `{{GATEKEEPER_TASK_NAME}}`,
    `{{DEVICE_WATCHDOG_TASK_NAME}}`, `{{STATUS_TASK_NAME}}`,
    `{{TICK_BACKSTOP_CRON}}`). Default: Claude scheduled tasks, gatekeeper
@@ -113,8 +116,9 @@ portable. For each, the token names you will resolve are listed.
 
 Also collect the unnumbered values: `{{PROJECT_NAME}}`, `{{PM_IDENTITY}}`
 (the supervisor's commit identity, distinct from the operator's),
-`{{PRODUCT_INVARIANTS}}` (the product's hard invariants, pasted or pointed at),
-`{{AGENT_RULES_FILE}}` (`AGENTS.md`, which every profile reads), `{{PROJECT_STATE_FILE}}`,
+`{{PRODUCT_INVARIANTS}}` (the product's hard invariants, pasted or pointed at; they
+go into `AGENTS.md` as written), `{{AGENT_RULES_FILE}}` (always `AGENTS.md`, which
+every profile reads; do not ask), `{{PROJECT_STATE_FILE}}`,
 `{{BUILD_STATE_FILE}}`, and the timing values `{{LOCK_STALE_MINUTES}}` (50),
 `{{LIVENESS_GRACE_MINUTES}}` (10), `{{WATCHDOG_STALE_HOURS}}` (3),
 `{{CLOUD_WATCHDOG_STALE_HOURS}}` (8), and the two queue openings the supervisor
@@ -147,6 +151,7 @@ with the swap-point tokens you resolved in step 1:
 | `protocol/pm-tick.md` | `{{SP:1:LOOP_HOME}}/pm-tick.md` (setup-loop copies it; resolve first) |
 | `protocol/packet-TEMPLATE.md` | `{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md` |
 | `prompts/agent-dispatch.md` | `{{SP:1:LOOP_HOME}}/agent-dispatch.md` |
+| `prompts/agent-rules.md` | `AGENTS.md`, unless the target already has one |
 | `protocol/agent-profiles.json` | `{{SP:1:LOOP_HOME}}/agent-profiles.json` |
 | `protocol/agent-profiles.schema.json` | `{{SP:1:LOOP_HOME}}/schema/agent-profiles.schema.json` |
 | `protocol/seats.schema.json` | `{{SP:1:LOOP_HOME}}/schema/seats.schema.json` |
@@ -169,6 +174,7 @@ with the swap-point tokens you resolved in step 1:
 | `container/egress.json` | `{{SP:1:LOOP_HOME}}/container/egress.json` |
 | `status/build-status.template.html` | `{{SP:1:LOOP_HOME}}/status/build-status.html` |
 | `docs/DECISIONS.md` | `{{SP:8:LEDGER_PATH}}`, with a heading for the project's own entries appended |
+| (generated) | `CLAUDE.md`, holding only `@AGENTS.md` |
 | (generated) | `{{SP:8:DEC_QUEUE_PATH}}`, empty, with the kit's header |
 | (generated) | `{{SP:1:LOOP_HOME}}/plan.json` |
 | (generated) | `{{SP:1:LOOP_HOME}}/seats.json` |
@@ -181,6 +187,33 @@ with the swap-point tokens you resolved in step 1:
 In `seat-container.ps1`, `seat-dispatch.ps1` and `seats.ps1`, set the default of `-Project`
 to one short label for this project, letters, digits and hyphens only. It names
 the work volumes, so two projects on one Docker engine never share one.
+
+**One rules file.** `AGENTS.md` is the only file of agent rules, and `CLAUDE.md` holds
+the single line `@AGENTS.md`, so the supervisor and every coding agent read the same
+text. If the target already has a `CLAUDE.md` with rules of its own, setup-loop stops.
+Ask the user, and recommend this: move the text to `AGENTS.md`, delete `CLAUDE.md`,
+and merge that through the project's gate before running setup-loop again. If the
+target already has an `AGENTS.md`, setup-loop keeps it; go through
+`prompts/agent-rules.md` with the user and add what theirs lacks, on the arming
+branch. Fill in the last section, "About this project", with them. The file must stay
+under 24,000 bytes, and setup-loop refuses a longer one.
+
+**The seat scripts' defaults.** `seat-container.ps1`, `seat-dispatch.ps1` and
+`seats.ps1` hold the project's values as parameter defaults, and the tick calls them
+without repeating those values. In the resolved copies, set each default that the
+user's answers change: `$MainBranch`, `$LoopHome`, `$ContainerDir`, `$Cursor`,
+`$ReceiptsDir`, `$LedgerPath` and `$GateCommand`. `$GateCommand` must be exactly the
+gate command in `AGENTS.md`, because a coding agent is refused any other. Set
+`$Project` in all three to one short label that no other loop on this Docker engine
+uses. setup-loop refuses to run while one of them is wrong.
+
+**The seat image.** Build it once, before writing `seats.json`:
+
+    pwsh -NoProfile -Command "& '<resolved kit>/scripts/seat-container.template.ps1' -Action Build -ContainerDir '<resolved kit>/container' -ImageName gal-seat:<project label>"
+
+It takes about ten minutes and prints a digest reference, which goes into `image` in
+`seats.json`. If the gate needs a toolchain that the image lacks, build a project
+image from that digest, as `container/Dockerfile` explains, and use the new digest.
 
 setup-loop adds `.pm-status/` and `.worktrees/` to the target's `.gitignore`.
 Every other kit file (the docs, this skill, and the kit's own checks and tests)
@@ -219,6 +252,39 @@ loop file except the cursor from main.
 It is idempotent: a re-run with both branches present changes nothing and exits
 0. If it fails a precondition it exits 1 before creating anything; report the
 exact line and stop.
+
+## Step 3a: log the seats in
+
+Do this after the arming branch has merged. Each seat has one home, a Docker volume
+named after it, and one login made only for that seat. Give the user these commands
+to run in their own terminal; never run a login for them, never ask for a code or a
+token, and tell them to keep both out of the chat. `<image>` is the digest reference
+from `seats.json`. The container's name is the seat lock, so no login can overlap a
+run.
+
+For a `codex` seat:
+
+    docker run -it --rm --name gal-seat-<seat>-lock --cap-drop ALL --security-opt no-new-privileges -v gal-seat-<seat>:/seat -e CODEX_HOME=/seat <image> codex login --device-auth
+
+For an `antigravity` seat, first the login, then its first-run screen:
+
+    docker run -it --rm --name gal-seat-<seat>-lock --cap-drop ALL --security-opt no-new-privileges -v gal-seat-<seat>:/seat -e HOME=/seat <image> agy login --no-browser
+    docker run -it --rm --name gal-seat-<seat>-lock --cap-drop ALL --security-opt no-new-privileges -v gal-seat-<seat>:/seat -e HOME=/seat <image> agy
+
+On that screen the user answers the data-use question themselves. Then they type
+`/config` and read back that telemetry and AI credits are both off.
+
+Two seats of one vendor need two accounts. Signing both volumes in with one account
+gives two names for one allowance, so ask the user to check which account each used.
+Do not write the account anywhere.
+
+Then prove it, from the target repository:
+
+1. `pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Homes"` must print
+   `"private": true`: every home exists, and nothing but its own seat mounts it.
+2. `pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Probe -Seat <seat>"` for each
+   seat must print `"dispatch": true`. It asks the CLI for its login and limits and
+   starts no model turn.
 
 ## Step 4: the six scheduled tasks
 
@@ -368,6 +434,10 @@ evidence you used:
   real steps replaced by `exit 0`, writes a receipt whose `bound_tree_hash`
   equals an independent SHA-256 over the sorted `git ls-files -s` manifest with
   the receipts dir excluded, and whose `binds_commit` is `true`.
+- `CLAUDE.md` on main holds only `@AGENTS.md`, and `AGENTS.md` holds the product's
+  hard invariants and is under 24,000 bytes.
+- `seats.ps1 -Homes` prints `"private": true`, `-Probe` prints `"dispatch": true` for
+  every seat, and `-Select` names the first seat and passes over none for its terms.
 - The cursor validates against `loop-state.schema.json`, and its `last_tick` is
   null because no tick has run.
 - All six tasks exist with the expected cadences, models and permission modes,
