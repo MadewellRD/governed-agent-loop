@@ -176,6 +176,10 @@ queue is append-only intake and closure lives only in the ledger.
 | `scripts/status-snapshot.template.ps1` | The status plane: a read-only rendering, deterministic given the clock, of the tree into one JSON document, with provenance shas on every section. |
 | `scripts/status-validate.template.ps1` | Gates publication of a snapshot: schema plus semantic checks; the status task refuses to publish on failure. |
 | `protocol/plan.schema.json` | The plan of record: every unit of work, its lane and phase, its status, its evidence, its conflicts. Countable, under the gate. |
+| `protocol/agent-profiles.json` | How each agent vendor is launched, restricted and read. Same fields for every vendor (GAL-D46). |
+| `protocol/seats.schema.json` | The seat pool: which logins the loop may use, in what order, at which model and effort. |
+| `scripts/seat-dispatch.template.ps1` | Builds the exact agent command from the packet, the seat and its profile, and refuses unsafe settings. |
+| `scripts/seat-container.template.ps1` | Runs that command in a locked-down container and brings the commits back (GAL-D53). |
 | `protocol/status-snapshot.schema.json` | The snapshot contract the page renders and the validator enforces. |
 | `status/build-status.template.html` | The build-status page: fixed renderer over the snapshot, investor first. The status task republishes it with a new snapshot beside it; it never writes HTML. |
 | `prompts/status.prompt.md` | The status task: republishes the build-status page from a fresh validated snapshot. |

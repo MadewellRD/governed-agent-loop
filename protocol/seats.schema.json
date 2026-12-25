@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gal-seats-v1",
+  "title": "GAL seats",
+  "description": "The static seat pool, kept at LOOP_HOME/seats.json on main (SEAT-010). It is attended-only (GAL-D13) and changes only under the gate. It holds no live status and no secret.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "image", "seats"],
+  "properties": {
+    "schema": { "const": "gal-seats-v1" },
+    "image": { "type": "string", "pattern": "^([a-z0-9][a-z0-9._/:-]*@)?sha256:[0-9a-f]{64}$", "description": "The seat image, pinned by digest (SEAT-090)." },
+    "seats": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/seat" } }
+  },
+  "$defs": {
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "effort"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$", "description": "The exact model name. The profile decides which names it may run." },
+        "effort": { "type": "string", "pattern": "^[a-z]+$" }
+      }
+    },
+    "seat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "profile", "order", "credential", "home", "model", "credits", "terms_decision"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^(codex|gemini)-[a-z]$", "description": "An opaque label. Never an email, a name or an account id (SEAT-014), so only a pool label and one letter fit." },
+        "profile": { "enum": ["codex", "antigravity"] },
+        "order": { "type": "integer", "minimum": 1, "description": "Rotation order; 1 is tried first." },
+        "credential": { "type": "string", "pattern": "^volume:gal-seat-(codex|gemini)-[a-z]$", "description": "A reference to where the login lives, never a value." },
+        "home": { "type": "string", "pattern": "^gal-seat-(codex|gemini)-[a-z]$", "description": "The Docker volume that is this seat's home, and no other seat's." },
+        "model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["normal", "hard"],
+          "properties": { "normal": { "$ref": "#/$defs/setting" }, "hard": { "$ref": "#/$defs/setting" } }
+        },
+        "credits": { "type": "boolean", "description": "True only when the operator allows this seat to spend paid credits past its allowance." },
+        "terms_decision": { "type": ["string", "null"], "pattern": "^([A-Z]+-)?D[0-9]{2,}$", "description": "The target ledger entry that permits a further seat of the same vendor. Null for a vendor's first seat." }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema": "gal-seats-v1",
+      "image": "gal-seat@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "seats": [
+        {
+          "id": "codex-a", "profile": "codex", "order": 1, "credential": "volume:gal-seat-codex-a", "home": "gal-seat-codex-a",
+          "model": { "normal": { "name": "gpt-6.3-astra", "effort": "medium" }, "hard": { "name": "gpt-6.3-astra", "effort": "high" } },
+          "credits": false, "terms_decision": null
+        },
+        {
+          "id": "codex-b", "profile": "codex", "order": 2, "credential": "volume:gal-seat-codex-b", "home": "gal-seat-codex-b",
+          "model": { "normal": { "name": "gpt-6.3-astra", "effort": "medium" }, "hard": { "name": "gpt-6.3-astra", "effort": "high" } },
+          "credits": false, "terms_decision": "DEMO-D01"
+        },
+        {
+          "id": "gemini-a", "profile": "antigravity", "order": 3, "credential": "volume:gal-seat-gemini-a", "home": "gal-seat-gemini-a",
+          "model": { "normal": { "name": "gemini-4-neon-high", "effort": "high" }, "hard": { "name": "gemini-4-neon-xhigh", "effort": "xhigh" } },
+          "credits": false, "terms_decision": null
+        }
+      ]
+    }
+  ]
+}

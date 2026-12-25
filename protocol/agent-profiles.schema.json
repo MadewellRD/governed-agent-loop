@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gal-agent-profiles-v1",
+  "title": "GAL agent profiles",
+  "description": "One definition covers every profile, so a vendor cannot gain or lose a field on its own (GAL-D46, SEAT-001).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "description", "base_grant", "deny", "profiles"],
+  "properties": {
+    "schema": { "const": "gal-agent-profiles-v1" },
+    "description": { "type": "string" },
+    "base_grant": { "$ref": "#/$defs/grants", "description": "What every packet may run, in vendor-neutral form. A packet's own Grant line adds to it." },
+    "deny": { "$ref": "#/$defs/grants", "description": "The GAL-D12 git verbs. A packet cannot grant one of these." },
+    "profiles": {
+      "type": "object",
+      "minProperties": 2,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    }
+  },
+  "$defs": {
+    "grants": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9._/:=@+-]+( [A-Za-z0-9._/:=@+-]+)*$", "not": { "const": "git" } }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["binary", "version", "arguments", "rules_file", "grant_mapping", "deny_mapping", "credential_kind", "exhaustion_evidence", "reset_source"],
+      "properties": {
+        "binary": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "The pinned version. Dispatch refuses any other." },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["template", "model_vendor", "model_pattern", "efforts", "effort_in_model"],
+          "properties": {
+            "template": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The argument list. {model}, {effort}, {seconds} and {prompt} are filled at dispatch." },
+            "model_vendor": { "type": "string", "pattern": "^[a-z]+$", "description": "Whose models the pattern admits. Review independence follows this, not the CLI (SEAT-101)." },
+            "model_pattern": { "type": "string", "pattern": "^\\^.+\\$$", "description": "The only model names this profile may run (SEAT-112)." },
+            "efforts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["low", "medium", "high", "xhigh"] } },
+            "effort_in_model": { "type": "boolean", "description": "True when the model name ends in the effort, so the two must agree." }
+          }
+        },
+        "rules_file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "format"],
+          "properties": {
+            "path": { "type": "string", "pattern": "^/seat/[A-Za-z0-9._/-]+$" },
+            "format": { "enum": ["codex-rules", "antigravity-settings"] }
+          }
+        },
+        "grant_mapping": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rule", "ungranted"],
+          "properties": {
+            "rule": { "type": "string", "pattern": "\\{words\\}" },
+            "ungranted": { "type": "string", "minLength": 1, "description": "What this CLI does with a command no rule covers." }
+          }
+        },
+        "deny_mapping": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rule", "tools", "tools_file"],
+          "properties": {
+            "rule": { "type": "string", "pattern": "\\{words\\}" },
+            "tools": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z_]+$" }, "description": "Built-in tools refused by name. Empty when arguments already switch them off." },
+            "tools_file": { "type": ["string", "null"], "pattern": "^/seat/[A-Za-z0-9._/-]+$" }
+          }
+        },
+        "credential_kind": { "enum": ["seat-home-login"], "description": "The login lives in the seat's own home volume. No token is passed at dispatch." },
+        "exhaustion_evidence": { "type": "string", "minLength": 1 },
+        "reset_source": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

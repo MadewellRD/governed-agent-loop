@@ -20,7 +20,7 @@ Hard constraints on you during setup:
 
 - Never put a credential, token, or connection string into a prompt, a script,
   a cursor, or a chat message. Credentials are passed by reference only
-  (`{{SP:5:AGENT_CREDENTIAL}}` is a reference name, never a value).
+  (`{{SP:4:PUBLISH_CREDENTIAL}}` is a reference name, never a value).
 - Never check out the target repo's main branch in the supervisor worktree.
   `setup-loop` refuses to run from main; do not work around that.
 - Never hand-run the tick protocol to "get it started". The first scheduled
@@ -71,12 +71,21 @@ portable. For each, the token names you will resolve are listed.
    trigger of the supervisor will then be device-bound (GAL-D33), which is a
    known weakness to write into the target's ledger and a reason the gatekeeper
    cutover in step 4 is not available.
-5. **Agent invocation and grant** (`{{SP:5:AGENT_BIN}}`,
-   `{{SP:5:AGENT_TOOL_GRANT}}`, `{{SP:5:AGENT_CREDENTIAL}}`,
-   `{{SP:5:AGENT_TIMEOUT_MS}}`). Which coding agent, which model (ask the user
-   to name it; do not pick), which tool allowlist, which credential reference,
-   what timeout. The grant must cover the gate command or the agent cannot
-   self-gate (rule 8).
+5. **Agent seats and grant** (`{{SP:5:AGENT_TOOL_GRANT}}`,
+   `{{SP:5:AGENT_TIMEOUT_MS}}`, and the file `{{SP:1:LOOP_HOME}}/seats.json`).
+   Which seats, in which order, and for each the exact model and effort for normal
+   and for hard packets (ask the user to name them; do not pick). Offer
+   the example in `protocol/seats.schema.json` as the reference. A seat id is a
+   label such as `codex-a`, never an email, a name or an account id. A second seat
+   of one vendor needs a ledger entry by the user, saying each seat is their own and
+   the vendor permits this use; put its id in `terms_decision`. `credits` is false
+   unless the user says that seat may spend paid credits. The grant is the commands
+   a packet usually needs beyond the base grant in `agent-profiles.json`, each in
+   backticks and separated by a comma and a space, or `none`. The gate command is
+   always granted, so the agent can self-gate (rule 8). The user logs each seat in,
+   inside the seat container; never do that for them. For an `antigravity` seat, ask
+   the user to read back from its `/config` screen that telemetry and AI credits are
+   both off before it sees private code, and do not go on until they have.
 6. **Scheduler** (`{{TICK_TASK_NAME}}`, `{{GATEKEEPER_TASK_NAME}}`,
    `{{DEVICE_WATCHDOG_TASK_NAME}}`, `{{STATUS_TASK_NAME}}`,
    `{{TICK_BACKSTOP_CRON}}`). Default: Claude scheduled tasks, gatekeeper
@@ -104,7 +113,7 @@ portable. For each, the token names you will resolve are listed.
 Also collect the unnumbered values: `{{PROJECT_NAME}}`, `{{PM_IDENTITY}}`
 (the supervisor's commit identity, distinct from the operator's),
 `{{PRODUCT_INVARIANTS}}` (the product's hard invariants, pasted or pointed at),
-`{{AGENT_RULES_FILE}}` (CLAUDE.md or equivalent), `{{PROJECT_STATE_FILE}}`,
+`{{AGENT_RULES_FILE}}` (`AGENTS.md`, which every profile reads), `{{PROJECT_STATE_FILE}}`,
 `{{BUILD_STATE_FILE}}`, and the timing values `{{LOCK_STALE_MINUTES}}` (50),
 `{{LIVENESS_GRACE_MINUTES}}` (10), `{{WATCHDOG_STALE_HOURS}}` (3),
 `{{CLOUD_WATCHDOG_STALE_HOURS}}` (8), and the two queue openings the supervisor
@@ -137,6 +146,9 @@ with the swap-point tokens you resolved in step 1:
 | `protocol/pm-tick.md` | `{{SP:1:LOOP_HOME}}/pm-tick.md` (setup-loop copies it; resolve first) |
 | `protocol/packet-TEMPLATE.md` | `{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md` |
 | `prompts/agent-dispatch.md` | `{{SP:1:LOOP_HOME}}/agent-dispatch.md` |
+| `protocol/agent-profiles.json` | `{{SP:1:LOOP_HOME}}/agent-profiles.json` |
+| `protocol/agent-profiles.schema.json` | `{{SP:1:LOOP_HOME}}/schema/agent-profiles.schema.json` |
+| `protocol/seats.schema.json` | `{{SP:1:LOOP_HOME}}/schema/seats.schema.json` |
 | `protocol/loop-state.schema.json` | `{{SP:1:LOOP_HOME}}/schema/loop-state.schema.json` |
 | `protocol/gate-receipt.schema.json` | `{{SP:1:LOOP_HOME}}/schema/gate-receipt.schema.json` |
 | `protocol/plan.schema.json` | `{{SP:1:LOOP_HOME}}/schema/plan.schema.json` |
@@ -147,6 +159,7 @@ with the swap-point tokens you resolved in step 1:
 | `scripts/status-validate.template.ps1` | `scripts/status-validate.ps1` |
 | `scripts/prompt-pin.template.ps1` | `scripts/prompt-pin.ps1` |
 | `scripts/seat-container.template.ps1` | `scripts/seat-container.ps1` |
+| `scripts/seat-dispatch.template.ps1` | `scripts/seat-dispatch.ps1`, SWAP 1 and SWAP 2 defaults set to the step 1 values |
 | `container/Dockerfile` | `{{SP:1:LOOP_HOME}}/container/Dockerfile` |
 | `container/git-guard.sh` | `{{SP:1:LOOP_HOME}}/container/git-guard.sh` |
 | `container/proxy.js` | `{{SP:1:LOOP_HOME}}/container/proxy.js` |
@@ -155,16 +168,23 @@ with the swap-point tokens you resolved in step 1:
 | `docs/DECISIONS.md` | `{{SP:8:LEDGER_PATH}}`, with a heading for the project's own entries appended |
 | (generated) | `{{SP:8:DEC_QUEUE_PATH}}`, empty, with the kit's header |
 | (generated) | `{{SP:1:LOOP_HOME}}/plan.json` |
+| (generated) | `{{SP:1:LOOP_HOME}}/seats.json` |
 | (generated) | `{{SP:1:LOOP_HOME}}/loop-state.json`, on `{{SP:1:CURSOR_BRANCH}}` only |
 | (generated) | `{{SP:3:RECEIPTS_DIR}}`, which holds gate receipts, reviews and agent receipts |
 | (generated) | `{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md`, the resolved tick prompt ending in its PROMPT PIN line (GAL-D45) |
 | (generated) | `{{SP:1:LOOP_HOME}}/prompt-pins.json`, the pin every tick verifies before the mutex |
 | `prompts/*.prompt.md` | not copied into the repo; they become scheduled task prompts |
 
+In both `seat-container.ps1` and `seat-dispatch.ps1`, set the default of `-Project`
+to one short label for this project, letters, digits and hyphens only. It names
+the work volumes, so two projects on one Docker engine never share one.
+
 setup-loop adds `.pm-status/` and `.worktrees/` to the target's `.gitignore`.
 Every other kit file (the docs, this skill, and the kit's own checks and tests)
 is not copied. You write `plan.json` yourself, from the registry collected in
-step 1; setup-loop does not.
+step 1, and `seats.json`, from item 5; setup-loop writes neither. Commit both on the
+arming branch, then confirm them after it merges with
+`pwsh -NoProfile -Command "& ./scripts/seat-dispatch.ps1 -Action Check -Seat <first seat>"`.
 
 After resolving, grep the resolved copy for `\{\{[A-Z_:0-9]+\}\}`. The only
 permitted survivors are the per-packet tokens in `packet-TEMPLATE.md` and

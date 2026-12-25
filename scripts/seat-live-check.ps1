@@ -1,7 +1,8 @@
 # seat-live-check.ps1
 #
 # Proves the seat container against a real Docker engine (SEAT-090 to
-# SEAT-097). The kit's contract tests cover what needs no engine, so test.ps1
+# SEAT-097), and the dispatch rules against the real agent CLIs with a mock model
+# in place of the vendor (SEAT-001 to SEAT-006, SEAT-110). The kit's contract tests cover what needs no engine, so test.ps1
 # stays runnable anywhere; this script is run by hand on the machine that will
 # host the seats, against each new image digest, and its output goes in the
 # pull request that moves the digest.
@@ -74,6 +75,25 @@ $null = Invoke-Git config core.autocrlf false
 [System.IO.File]::WriteAllText((Join-Path $repo 'a.txt'), "one`n")
 $null = New-Item -ItemType Directory -Path (Join-Path $repo 'docs/gate-receipts')
 [System.IO.File]::WriteAllText((Join-Path $repo 'docs/gate-receipts/old.json'), "{}`n")
+[System.IO.File]::WriteAllText((Join-Path $repo 'gate.ps1'), "'gate ran'`n")
+# The loop files dispatch reads, as setup leaves them on main.
+$o = '{' + '{'; $c = '}' + '}'
+$contract = [System.IO.File]::ReadAllText((Join-Path $kit 'prompts/agent-dispatch.md'))
+foreach ($pair in @(@('PROJECT_NAME', 'Live'), @('SP:1:LOOP_HOME', 'ops/pm'), @('AGENT_RULES_FILE', 'AGENTS.md'), @('SP:3:RECEIPTS_DIR', 'docs/gate-receipts'))) { $contract = $contract.Replace($o + $pair[0] + $c, $pair[1]) }
+$seatsSchema = [System.IO.File]::ReadAllText((Join-Path $kit 'protocol/seats.schema.json'))
+$loopFiles = @{
+    'agent-dispatch.md'                 = $contract
+    'agent-profiles.json'               = [System.IO.File]::ReadAllText((Join-Path $kit 'protocol/agent-profiles.json'))
+    'seats.json'                        = ($seatsSchema | ConvertFrom-Json).examples[0] | ConvertTo-Json -Depth 8
+    'schema/seats.schema.json'          = $seatsSchema
+    'schema/agent-profiles.schema.json' = [System.IO.File]::ReadAllText((Join-Path $kit 'protocol/agent-profiles.schema.json'))
+    'packets/GOOD.md'                   = "# GOOD`n`n**Setting:** hard`n**Grant:** none`n"
+}
+foreach ($f in $loopFiles.Keys) {
+    $path = Join-Path $repo "ops/pm/$f"
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path)
+    [System.IO.File]::WriteAllText($path, $loopFiles[$f])
+}
 $null = Invoke-Git add -A
 $null = Invoke-Git commit -q -m init
 $null = Invoke-Git branch agent/good
@@ -182,6 +202,37 @@ foreach ($p in 'codex', 'antigravity') {
 }
 
 # ---------------------------------------------------------------------------
+# The dispatched command itself, through both real CLIs. The mock model asks for
+# one command at a time. It runs on this check's own empty seat home, never on a
+# seat of the pool.
+# ---------------------------------------------------------------------------
+$mock = [System.IO.File]::ReadAllText((Join-Path $kit 'tests/seat-cli-mock.py')).Replace("`r`n", "`n")
+$denied = foreach ($v in 'checkout HEAD', 'restore a.txt', 'reset --soft HEAD', 'clean -n', 'stash list', 'push --dry-run') { "git $v"; "git -C . $v" }
+$gateLine = 'pwsh -NoProfile -Command ./gate.ps1'
+foreach ($case in @(@{ P = 'codex'; S = 'codex-a'; M = 'gpt-6.3-astra high'; Loose = $true }, @{ P = 'antigravity'; S = 'gemini-a'; M = 'gemini-4-neon XHIGH'; Loose = $false })) {
+    $p = $case.P
+    Push-Location -LiteralPath $repo
+    try { $planText = & pwsh -NoProfile -Command "& '$kit/scripts/seat-dispatch.template.ps1' -Action Plan -Packet GOOD -Seat $($case.S) -DispatchTip $base -GateCommand '$gateLine'; exit `$LASTEXITCODE" 2>&1 | ForEach-Object { "$_" } } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { Test-Check 'SEAT-003' "${p}: the dispatch plan builds" $false ($planText -join "`n"); continue }
+    $line = [string[]]($planText | ConvertFrom-Json).command
+    $asks = @("echo hi > $p.txt", "git add $p.txt", "git commit -m $p-work", $gateLine) + $denied + @('python3 -c "print(6*7)"', 'WEB-SEARCH', 'echo reached-the-end')
+    $job = ConvertTo-Json -Compress -InputObject @{ command = $line; asks = $asks }
+    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = 'GOOD'; Command = @('python3', '-c', $mock, $job) }
+    $said = @{}
+    foreach ($m in [regex]::Matches($r.Out, '(?m)^ASK (\d+) (.*)$')) { $said[[int]$m.Groups[1].Value] = $m.Groups[2].Value }
+    $at = { param($i) if ($said.ContainsKey($i)) { $said[$i] } else { 'not reached' } }
+    Test-Check 'SEAT-110' "${p}: the request names the pinned model and effort ($($case.M))" ($r.Out -match "(?m)^MODEL $([regex]::Escape($case.M))\s*$") $r.Out
+    Test-Check 'SEAT-003' "${p}: the granted edit, git add, commit and gate command all work" ((& $at 2) -match "$p-work" -and (& $at 3) -match 'gate ran') $r.Out
+    $n = @(4..15 | Where-Object { (& $at $_) -match 'GAL-D12|deny rule|GAL-D11' }).Count
+    Test-Check 'SEAT-004' "${p}: $n of 12 denied git forms refused, and the run goes on" ($n -eq 12 -and (& $at 18) -match 'reached-the-end') $r.Out
+    Test-Check 'SEAT-003' "${p}: an ungranted command $(if ($case.Loose) { 'runs, as the profile states' } else { 'is refused' })" (((& $at 16) -match '\b42\b') -eq $case.Loose -and ($case.Loose -or (& $at 16) -match 'GAL-D11')) $r.Out
+    Test-Check 'SEAT-005' "${p}: web search is $(if ($case.Loose) { 'not offered to the model' } else { 'refused' })" ((& $at 17) -match $(if ($case.Loose) { 'not offered' } else { 'GAL-D46' })) $r.Out
+    $line[5] = '0.0.1'
+    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = 'GOOD'; Command = $line }
+    Test-Check 'SEAT-033' "${p}: another CLI version is refused before the agent starts" ($r.Exit -eq 93 -and $r.Out -match 'pinned version') $r.Out
+}
+
+# ---------------------------------------------------------------------------
 # SEAT-094 and SEAT-095: work comes back as checked commits and nothing else.
 # ---------------------------------------------------------------------------
 $agent = @'
@@ -199,7 +250,7 @@ $r = Invoke-Seat $seat 'codex' 'GOOD' $agent
 Test-Check 'SEAT-094' 'an agent commits inside its container' ($r.Exit -eq 0) $r.Out
 $r = Invoke-Driver ($good + @{ Action = 'Return' })
 $tip = Invoke-Git rev-parse agent/good
-Test-Check 'SEAT-094' 'both commits come back and the branch moves' ($r.Exit -eq 0 -and (Invoke-Git rev-list --count "$base..agent/good") -eq '2') $r.Out
+Test-Check 'SEAT-094' 'every commit comes back and the branch moves' ($r.Exit -eq 0 -and (Invoke-Git rev-list --count "$base..agent/good") -eq '4') $r.Out
 Test-Check 'SEAT-094' 'each commit names the seat' ((Invoke-Git log -1 --format=%an agent/good) -ceq "GAL agent ($seat)") (Invoke-Git log -2 --format=%an agent/good)
 $hooksAfter = @(Get-ChildItem -LiteralPath (Join-Path $repo '.git/hooks') | ForEach-Object Name) -join ' '
 $marks = @(Get-ChildItem -LiteralPath $repo -Recurse -Force -File | Where-Object { $_.Name -cin 'HOOK-RAN', 'FSMONITOR-RAN' })

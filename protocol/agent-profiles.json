@@ -1,0 +1,56 @@
+{
+  "schema": "gal-agent-profiles-v1",
+  "description": "How each agent vendor is launched, restricted and read (GAL-D46). Every profile has the same fields, so no protocol step names a vendor. This file changes only on a branch that merges under the gate, with an operator present (GAL-D13).",
+  "base_grant": ["cat", "cp", "diff", "echo", "grep", "head", "ls", "mkdir", "mv", "pwd", "rg", "tail", "wc", "git add", "git commit", "git diff", "git log", "git ls-files", "git mv", "git rev-parse", "git rm", "git show", "git status"],
+  "deny": ["git checkout", "git restore", "git reset", "git clean", "git stash", "git push"],
+  "profiles": {
+    "codex": {
+      "binary": "codex",
+      "version": "0.180.0",
+      "arguments": {
+        "template": ["exec", "--json", "--strict-config", "--ignore-user-config", "--no-subagents", "-m", "{model}", "--effort", "{effort}", "-c", "approval_policy=\"never\"", "-s", "danger-full-access", "--web-search", "disabled", "{prompt}"],
+        "model_vendor": "openai",
+        "model_pattern": "^gpt-[0-9]+(\\.[0-9]+)*-(astra|sol)$",
+        "efforts": ["low", "medium", "high", "xhigh"],
+        "effort_in_model": false
+      },
+      "rules_file": { "path": "/seat/rules/default.rules", "format": "codex-rules" },
+      "grant_mapping": {
+        "rule": "prefix_rule(pattern={words}, decision=\"allow\")",
+        "ungranted": "runs, because this CLI has no closed grant; the container, the git guard and the deny rules still hold"
+      },
+      "deny_mapping": {
+        "rule": "prefix_rule(pattern={words}, decision=\"forbidden\", justification=\"GAL-D12\")",
+        "tools": [],
+        "tools_file": null
+      },
+      "credential_kind": "seat-home-login",
+      "exhaustion_evidence": "usage_limit_exceeded for this thread, and a window at 100 percent with a future resets_at",
+      "reset_source": "codex app-server: account/rateLimits/read"
+    },
+    "antigravity": {
+      "binary": "agy",
+      "version": "1.6.4",
+      "arguments": {
+        "template": ["--model", "{model}", "--effort", "{effort}", "--mode", "accept-edits", "--output-format", "stream-json", "--print-timeout", "{seconds}s", "-p", "{prompt}"],
+        "model_vendor": "google",
+        "model_pattern": "^gemini-[0-9]+(\\.[0-9]+)*-(helium|neon|carbon)-(low|medium|high|xhigh)$",
+        "efforts": ["low", "medium", "high", "xhigh"],
+        "effort_in_model": true
+      },
+      "rules_file": { "path": "/seat/.gemini/antigravity-cli/settings.json", "format": "antigravity-settings" },
+      "grant_mapping": {
+        "rule": "command({words})",
+        "ungranted": "refused, and the run goes on; a chain of commands is refused unless one grant covers all of it"
+      },
+      "deny_mapping": {
+        "rule": "command({words})",
+        "tools": ["define_subagent", "invoke_subagent", "manage_subagents", "swarm", "run_workflow", "schedule", "search_web"],
+        "tools_file": "/seat/.gemini/config/hooks.json"
+      },
+      "credential_kind": "seat-home-login",
+      "exhaustion_evidence": "RESOURCE_EXHAUSTED on stderr, and an empty quota bucket with a future reset_time",
+      "reset_source": "agy usage --json"
+    }
+  }
+}

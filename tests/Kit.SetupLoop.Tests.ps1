@@ -94,7 +94,7 @@ Describe 'setup-loop on a scratch repository' {
   It 'puts every main-branch manifest target on the unmerged arming branch, and leaves main unchanged (AC-P03-3)' {
     (Get-Git $repo @('rev-parse', 'main')).Out[0] | Should -Be $mainBefore
     $armed = @((Get-Git $repo @('ls-tree', '-r', '--name-only', 'ops/arm-gal')).Out)
-    $missing = foreach ($e in @($manifest.entries | Where-Object { $_.branch -eq 'main' -and $_.kind -ne 'plan' })) {
+    $missing = foreach ($e in @($manifest.entries | Where-Object { $_.branch -eq 'main' -and $_.kind -notin 'plan', 'seats' })) {
       $t = Resolve-ManifestTarget $e.target
       if ($e.kind -eq 'receipts') { $t = "$($t.TrimEnd('/'))/.gitkeep" }
       if ($armed -notcontains $t) { $t }

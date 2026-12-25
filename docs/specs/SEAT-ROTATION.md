@@ -206,11 +206,11 @@ A script classifies each terminal job from structured evidence. The supervisor n
 
 ## 5. Proposed ledger entries
 
-Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets, as in GAL-D(46), because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
+Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets, as in GAL-D(47), because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
 
 | Id | Question | Disposition | Rejected, and why |
 | --- | --- | --- | --- |
-| GAL-D(46) | How does GAL support more than one agent vendor? | Named profiles with identical fields and one shared rules file. | Editing the dispatch block per install: the second vendor stays a disguised copy of the first. |
+| GAL-D46 | How does GAL support more than one agent vendor? | Named profiles with identical fields and one shared rules file. | Editing the dispatch block per install: the second vendor stays a disguised copy of the first. |
 | GAL-D(47) | Where does seat identity live? | Static seats in `seats.json` on main, live status in the cursor, provenance in the receipt. | All in the cursor: ungated edits could add a credential. |
 | GAL-D(48) | What proves a seat is exhausted? | Structured evidence, classified by a script. Prose never counts and unknown means failed. | Exit code or message matching: every failure exits 1, and an agent can print any text. |
 | GAL-D(49) | What happens to unfinished work at exhaustion? | A local checkpoint commit, then the next seat continues in the same worktree. `attempt` does not rise. | Restarting the packet: it pays twice. Committing to the packet branch: scratch files would reach main. |
@@ -224,7 +224,7 @@ Each anchor is text the artifact must contain word for word.
 
 | Id | Artifact | Anchor | Status |
 | --- | --- | --- | --- |
-| GAL-D(46) | `prompts/agent-dispatch.md` | Both profiles carry the same fields | operative |
+| GAL-D46 | `prompts/agent-dispatch.md` | Both profiles carry the same fields | operative |
 | GAL-D(47) | `protocol/pm-tick.md` | The seat pool | operative |
 | GAL-D(48) | `protocol/pm-tick.md` | Message text alone never cools a seat | operative |
 | GAL-D(49) | `protocol/pm-tick.md` | Checkpoint before failover | operative |
@@ -246,7 +246,7 @@ Eleven items deliver the plan, with live verification first so that nothing is b
 | SG3 | Before the live drill | S00 to S08 are merged, both kit checks pass on `main`, and nMCP is reachable from the cloud | Claude |
 | SG4 | End of plan | S10 is merged, the S09 evidence is posted and every requirement maps to a passing test or drill result | The operator |
 
-Freezing the spec ratifies GAL-D(46) to GAL-D(52) as worded in section 5. Pull requests that match it merge at SG2; any departure comes back to the operator.
+Freezing the spec ratifies GAL-D46 to GAL-D(52) as worded in section 5. Pull requests that match it merge at SG2; any departure comes back to the operator.
 
 ### Items
 
@@ -254,7 +254,7 @@ Freezing the spec ratifies GAL-D(46) to GAL-D(52) as worded in section 5. Pull r
 | --- | --- | --- | --- | --- |
 | S00 | `kit/s00-spec` | This spec at `docs/specs/SEAT-ROTATION.md`, with its manifest entry | None | SG0 |
 | S01 | None, report only | Live verification on the laptop, using the operator’s seat logins | 004, 006, 011, 012, 052 | SG0 |
-| S02 | `kit/s02-profiles` | Profiles, `seats.json` schema, rewritten dispatch contract, swap point 5, GAL-D(46) | 001 to 006, 010, 014 | S00, SG1 |
+| S02 | `kit/s02-profiles` | Profiles, `seats.json` schema, rewritten dispatch contract, swap point 5, GAL-D46 | 001 to 006, 010, 014 | S00, SG1 |
 | S03 | `kit/s03-seat-state` | Cursor and receipt schemas, `GAL_AGENT_RUNS` in the gate, commit identity, GAL-D(47) | 020 to 022, 060 to 062 | S02 |
 | S04 | `kit/s04-seats-script` | `scripts/seats.ps1` with classify, probe, select and checkpoint, plus fixtures, GAL-D(48) | 013, 015, 016, 023, 024, 030 to 034, 040, 042 | S03 |
 | S05 | `kit/s05-failover` | `pm-tick.md`, tick prompt and gatekeeper changes, `seat-wait`, GAL-D(49) and GAL-D(50) | 041, 043 to 047, 050 to 055 | S04 |
@@ -387,7 +387,7 @@ The Gemini seat runs Google's Antigravity CLI, `agy`. Since June 18, 2026, Gemin
 
 | Item | Was | Becomes |
 | --- | --- | --- |
-| SEAT-001, GAL-D(46), S02 | Two profiles | Three profiles |
+| SEAT-001, GAL-D46, S02 | Two profiles | Three profiles |
 | SEAT-003 | Codex uses the `workspace-write` sandbox | Codex uses `danger-full-access` inside the container only. Dispatch refuses that setting anywhere else. Claude uses `dontAsk`. |
 | SEAT-005 | Network off | Vendor hosts only, through the proxy |
 | SEAT-011 | Home folder protected by a Windows access list | One Docker volume per seat, mounted only into that seat's container |
@@ -424,7 +424,7 @@ Approved by the operator on 2026-12-24. The coding pool becomes Codex A, Codex B
 | Item | Was | Becomes |
 | --- | --- | --- |
 | SEAT-105, SG0-D2 | Codex A, Codex B, Gemini, then Claude | Codex A, Codex B, Gemini |
-| SEAT-001, SEAT-100, GAL-D(46), S02 | Three profiles | Two: `codex` and `antigravity` |
+| SEAT-001, SEAT-100, GAL-D46, S02 | Three profiles | Two: `codex` and `antigravity` |
 | SEAT-002 | `AGENTS.md`, plus a `CLAUDE.md` that imports it | Unchanged, because the PM reads the same rules. Setup keeps `AGENTS.md` under 24,000 bytes, where `agy` cuts it off ([rules](https://antigravity.google/docs/rules.md)). |
 | SEAT-003 to SEAT-006 | Claude flags and `dontAsk` | Removed. `agy` gets its rules from the seat's settings file, which dispatch validates before each run. |
 | SEAT-010, SG0-D3 | `shares_pm_account` allows the PM's account as a last seat | Field removed. The PM's account is never a coding seat. |

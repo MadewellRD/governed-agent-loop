@@ -1312,6 +1312,29 @@ Reasoning:   A manual step that nothing checks decays, and this one already had.
 
 ---
 
+### GAL-D46: Agent vendors are named profiles with the same fields
+Date:        2026-12-23
+Decider:     Operator (SEATROT, frozen at SG0)
+Origin:      SEATROT, frozen at SG0. The dispatch contract was written for one
+             agent CLI, and its deny list was a sentence that no configuration
+             carried out.
+Question:    How does GAL support more than one agent vendor?
+Options:     (a) Edit the dispatch block for each install.
+             (b) Named profiles with identical fields and one shared rules file.
+Disposition: (b). Each vendor is a profile that states its binary, pinned
+             version, arguments, rules file, grant mapping, deny mapping,
+             credential kind, exhaustion evidence and reset source. A packet
+             states its grant once, in neutral terms, and a script translates it
+             for the seat that runs it. Every seat reads the same rules file. No
+             protocol step names a vendor.
+Reasoning:   Editing the block per install would leave the second vendor a
+             disguised copy of the first, with its differences found one failed
+             run at a time. Stated side by side they are visible: one CLI refuses
+             a command outside the grant and the other runs it, which is why the
+             grant is not treated as a boundary and GAL-D53 is.
+
+---
+
 ### GAL-D53: One locked-down container holds every coding agent
 Date:        2026-12-24
 Decider:     Operator (SEATROT amendment A1)
