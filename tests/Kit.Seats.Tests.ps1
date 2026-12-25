@@ -45,7 +45,7 @@ BeforeAll {
   Copy-Item (Join-Path $root 'scripts/seats.template.ps1') (Join-Path $bin 'seats.ps1')
   Copy-Item (Join-Path $root 'scripts/seat-dispatch.template.ps1') (Join-Path $bin 'seat-dispatch.ps1')
   [System.IO.File]::WriteAllText((Join-Path $bin 'seat-container.ps1'), @'
-param($Action, $Image, $Project, $Packet, $Seat, $SeatProfile, $Command, $TimeoutSeconds, $ContainerDir, $Branch, $RunNumber, $Memory, $Pids, $Cpus)
+param($Action, $Image, $Project, $Packet, $Seat, $SeatProfile, $Unit, $UnitCloses, $Command, $TimeoutSeconds, $ContainerDir, $Branch, $RunNumber, $Memory, $Pids, $Cpus)
 [Console]::Out.WriteLine("seat-container: $Action")
 if ($env:GAL_TEST_CALLS) { [System.IO.File]::AppendAllText($env:GAL_TEST_CALLS, "$Action $Seat $(@($Command) | Select-Object -Last 2)`n") }
 if ($env:GAL_TEST_REFUSE) { [Console]::Error.WriteLine("seat-container: $env:GAL_TEST_REFUSE"); exit 90 }
@@ -622,7 +622,7 @@ Describe 'The job record (SEAT-030)' {
     $loop = New-Idle
     $dir = Join-Path $loop.Path 'ops/pm/packets'
     $null = New-Item -ItemType Directory -Force -Path $dir
-    [System.IO.File]::WriteAllText((Join-Path $dir 'PKT-001.md'), "# PKT-001`n`n**Setting:** normal`n**Grant:** none`n")
+    [System.IO.File]::WriteAllText((Join-Path $dir 'PKT-001.md'), "# PKT-001`n`n**Plan unit:** none`n**Closes unit:** none`n**Setting:** normal`n**Grant:** none`n")
     [System.IO.File]::WriteAllText((Join-Path $loop.Path 'ops/pm/agent-dispatch.md'), "## The prompt`n`n> Do it.`n")
     & git -C $loop.Path add -A 2>$null
     & git -C $loop.Path -c user.name=Kit -c user.email=kit-test@example.invalid commit -q -m packet 2>$null
