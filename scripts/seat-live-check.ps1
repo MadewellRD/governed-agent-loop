@@ -294,7 +294,7 @@ printf '#!/bin/sh\necho ran >> /work/.git/HOOK-RAN\n' > .git/hooks/post-commit
 for h in reference-transaction post-merge post-checkout pre-push; do cp .git/hooks/post-commit .git/hooks/$h; done
 chmod 755 .git/hooks/*
 echo two > b.txt; git add b.txt; git commit -q -m 'agent: first'
-echo three >> b.txt; git add b.txt; git commit -q -m 'agent: second'
+echo three >> b.txt; echo 1 > docs/gate-receipts/0123456789ab.json; git add b.txt docs; git commit -q -m 'agent: second'
 git config core.fsmonitor 'touch /work/FSMONITOR-RAN'
 echo half > unfinished.txt
 '@.Replace("`r`n", "`n")
@@ -361,6 +361,10 @@ $receipts = Join-Path $ScratchRoot "seat-live-$stamp-receipts"
 $r = Invoke-Driver ($gateGood + @{ ReceiptOut = $receipts; Command = @('pwsh', '-NoProfile', '-Command', 'if (-not (Test-Path b.txt)) { exit 9 }; ''{"all_passed":true}'' | Set-Content docs/gate-receipts/new.json; exit 0') })
 $names = @(Get-ChildItem -LiteralPath $receipts -ErrorAction SilentlyContinue | ForEach-Object Name) -join ' '
 Test-Check 'SEAT-096' 'the gate runs on the returned tip and only its new receipt comes out' ($r.Exit -eq 0 -and $names -ceq 'new.json') "$($r.Out)`n$names"
+$sameTree = Join-Path $ScratchRoot "seat-live-$stamp-receipts-same-tree"
+$r = Invoke-Driver ($gateGood + @{ ReceiptOut = $sameTree; Command = @('bash', '-c', 'echo 2 > docs/gate-receipts/0123456789ab.json; echo 2 > docs/gate-receipts/old.json') })
+$names = @(Get-ChildItem -LiteralPath $sameTree -ErrorAction SilentlyContinue | ForEach-Object Name) -join ' '
+Test-Check 'SEAT-096' 'a receipt comes out although the agent committed one for the same tree, and a merged one never does' ($r.Exit -eq 0 -and $names -ceq '0123456789ab.json') "$($r.Out)`n$names"
 $r = Invoke-Driver ($gateGood + @{ Command = @('bash', '-c', 'echo "main=$(git rev-parse main) count=$(git rev-list --count main..HEAD)"') })
 Test-Check 'SEAT-096' 'the gate can tell the packet from the integration branch' ($r.Out -match "main=$base count=[1-9]") $r.Out
 # A real gate script, on a packet with one review: the record crosses the command

@@ -328,6 +328,113 @@ Describe 'Import of a returned bundle (SEAT-094)' {
   }
 }
 
+Describe 'The receipt of a gate leaves its volume (SEAT-096)' {
+
+  BeforeAll {
+    # The real functions, in a script of their own: the action itself needs docker.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($driver, [ref]$null, [ref]$null)
+    $take = 'Write-Line', 'Stop-Seat', 'Invoke-Tool', 'Invoke-HostGit', 'Copy-GateReceipt'
+    $found = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -cin $take }, $true))
+    $found.Count | Should -Be $take.Count
+    $script:copier = Join-Path $TestDrive 'copy-receipt.ps1'
+    [System.IO.File]::WriteAllText($copier, (@(
+          'param([string] $DispatchTip, [string] $From, [string] $OutDir)'
+          '$ErrorActionPreference = "Stop"; Set-StrictMode -Version Latest'
+          '$ExitRefused = 90; $ExitEngine = 91; $MainBranch = "main"; $ReceiptsDir = "docs/gate-receipts"'
+          @($found | ForEach-Object { $_.Extent.Text })
+          '$read = { param($n) ([System.IO.File]::ReadAllText((Join-Path $From $n)) -split "`n") -join "`n" }'
+          '$n = Copy-GateReceipt @(Get-ChildItem -LiteralPath $From -File | ForEach-Object Name | Sort-Object) $read $OutDir'
+          '"copied=$n"; exit 0'
+        ) -join "`n"))
+
+    # main holds one receipt. The packet branch adds the agent's receipt and record.
+    function New-Gated {
+      $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+      $repo = Join-Path $TestDrive "gated-$id"
+      $dir = Join-Path $repo 'docs/gate-receipts'
+      $vol = Join-Path $TestDrive "vol-$id"
+      & git init -q -b main $repo 2>$null
+      $null = New-Item -ItemType Directory -Force -Path $dir, $vol
+      $who = '-c', 'user.name=Kit Test', '-c', 'user.email=kit-test@example.invalid', '-c', 'core.autocrlf=false'
+      [System.IO.File]::WriteAllText((Join-Path $dir 'aaaaaaaaaaaa.json'), "{`n  `"by`": `"old`"`n}`n")
+      & git -C $repo @who add -A 2>$null; & git -C $repo @who commit -q -m main 2>$null
+      & git -C $repo switch -q -c feat/x 2>$null
+      [System.IO.File]::WriteAllText((Join-Path $dir 'bbbbbbbbbbbb.json'), "{`n  `"by`": `"agent`"`n}`n")
+      [System.IO.File]::WriteAllText((Join-Path $dir 'PKT-001.agent.json'), "{`n  `"by`": `"agent`"`n}`n")
+      & git -C $repo @who add -A 2>$null; & git -C $repo @who commit -q -m agent 2>$null
+      Copy-Item -Path (Join-Path $dir '*') -Destination $vol
+      return [pscustomobject]@{ Repo = $repo; Dir = $dir; Vol = $vol; Tip = (& git -C $repo rev-parse HEAD) }
+    }
+    function Set-Json([string] $Dir, [string] $Name, [string] $By) { [System.IO.File]::WriteAllText((Join-Path $Dir $Name), "{`n  `"by`": `"$By`"`n}`n") }
+    function Copy-Out($G) {
+      Push-Location -LiteralPath $G.Repo
+      try { $out = & pwsh -NoProfile -Command "& '$copier' -DispatchTip $($G.Tip) -From '$($G.Vol)' -OutDir docs/gate-receipts; exit `$LASTEXITCODE" 2>&1 | ForEach-Object { "$_" } } finally { Pop-Location }
+      return [pscustomobject]@{ Exit = $LASTEXITCODE; Out = (@($out) -join "`n"); Changed = (@(& git -C $G.Repo status --porcelain --untracked-files=all) -join '|') }
+    }
+  }
+
+  AfterAll {
+    Get-ChildItem -LiteralPath $TestDrive -Recurse -Force -File | Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }
+  }
+
+  It 'takes the place of the receipt the agent committed for the same tree' {
+    $g = New-Gated
+    Set-Json $g.Vol 'bbbbbbbbbbbb.json' 'supervisor'
+    $r = Copy-Out $g
+    $r.Exit | Should -Be 0 -Because $r.Out
+    $r.Out | Should -Match 'copied=1'
+    $r.Changed | Should -BeExactly ' M docs/gate-receipts/bbbbbbbbbbbb.json'
+    ([System.IO.File]::ReadAllText((Join-Path $g.Dir 'bbbbbbbbbbbb.json')) | ConvertFrom-Json).by | Should -BeExactly 'supervisor'
+  }
+
+  It 'does so when the checkout gave the committed file CRLF line endings' {
+    $g = New-Gated
+    [System.IO.File]::WriteAllText((Join-Path $g.Dir 'bbbbbbbbbbbb.json'), "{`r`n  `"by`": `"agent`"`r`n}`r`n")
+    Set-Json $g.Vol 'bbbbbbbbbbbb.json' 'supervisor'
+    (Copy-Out $g).Out | Should -Match 'copied=1'
+  }
+
+  It 'is copied when the tree has no receipt yet' {
+    $g = New-Gated
+    Set-Json $g.Vol 'cccccccccccc.json' 'supervisor'
+    $r = Copy-Out $g
+    $r.Out | Should -Match 'copied=1'
+    $r.Changed | Should -BeExactly '?? docs/gate-receipts/cccccccccccc.json'
+  }
+
+  It 'counts nothing when the gate wrote nothing (negative control)' {
+    $r = Copy-Out (New-Gated)
+    $r.Out | Should -Match 'copied=0'
+    $r.Changed | Should -BeNullOrEmpty
+  }
+
+  It 'never carries a change to <Name> out of the volume (negative control)' -ForEach @(
+    @{ Name = 'aaaaaaaaaaaa.json' }, @{ Name = 'PKT-001.agent.json' }
+  ) {
+    $g = New-Gated
+    Set-Json $g.Vol $Name 'forged'
+    $r = Copy-Out $g
+    $r.Out | Should -Match 'copied=0'
+    $r.Changed | Should -BeNullOrEmpty
+  }
+
+  It 'refuses to replace a file with changes nobody committed (negative control)' {
+    $g = New-Gated
+    Set-Json $g.Dir 'bbbbbbbbbbbb.json' 'uncommitted'
+    Set-Json $g.Vol 'bbbbbbbbbbbb.json' 'supervisor'
+    $r = Copy-Out $g
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'refusing to overwrite'
+    ([System.IO.File]::ReadAllText((Join-Path $g.Dir 'bbbbbbbbbbbb.json')) | ConvertFrom-Json).by | Should -BeExactly 'uncommitted'
+  }
+
+  It 'refuses a receipt that is not JSON (negative control)' {
+    $g = New-Gated
+    [System.IO.File]::WriteAllText((Join-Path $g.Vol 'bbbbbbbbbbbb.json'), 'not json')
+    (Copy-Out $g).Exit | Should -Be 90
+  }
+}
+
 Describe 'The host never runs git in a work volume (SEAT-095)' {
 
   It 'is a standing rule of the protocol' {
