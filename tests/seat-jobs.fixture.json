@@ -1,0 +1,471 @@
+{
+ "schema": "gal-seat-jobs-v1",
+ "description": "What the real agent CLIs leave behind when a job ends in each way, recorded in the seat image by tests/seat-error-mock.py against a local mock vendor (GAL-D48). No login was present. The Antigravity CLI's opening event, which only lists its tools, is left out. A change of CLI version means a new recording (SEAT-033).",
+ "recorded_at": "2026-12-25T05:45:42Z",
+ "versions": {
+  "codex": "0.180.0",
+  "antigravity": "1.6.4"
+ },
+ "gemini_readings": {
+  "description": "open was read from a real, logged-in seat. empty is the same reading with the five-hour window set to full by hand, because a full window cannot be produced on demand.",
+  "open": {
+   "at": "2026-12-25T05:48:45Z",
+   "answered": true,
+   "windows": [
+    {
+     "name": "weekly",
+     "used_percent": 5.04,
+     "resets_at": "2026-12-31T14:00:37Z"
+    },
+    {
+     "name": "5h",
+     "used_percent": 20.18,
+     "resets_at": "2026-12-25T07:38:17Z"
+    }
+   ],
+   "credits_on": false
+  },
+  "empty": {
+   "at": "2026-12-25T05:48:45Z",
+   "answered": true,
+   "windows": [
+    {
+     "name": "weekly",
+     "used_percent": 5.04,
+     "resets_at": "2026-12-31T14:00:37Z"
+    },
+    {
+     "name": "5h",
+     "used_percent": 100,
+     "resets_at": "2026-12-25T07:38:17Z"
+    }
+   ],
+   "credits_on": false
+  }
+ },
+ "cases": [
+  {
+   "case": "auth-not-logged-in",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn.",
+    "Error: Not logged in. Run `codex login` or set CODEX_API_KEY."
+   ],
+   "reading": null
+  },
+  {
+   "case": "quota-weekly",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-d297-7d22-8be5-028a3e6461e8\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"You’ve hit your usage limit. Try again at Dec 29th, 2026 8:52 PM.\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"You’ve hit your usage limit. Try again at Dec 29th, 2026 8:52 PM.\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:42Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "usage_limit_exceeded",
+     "http_status": null,
+     "lost_stream": false
+    },
+    "windows": [
+     {
+      "name": "weekly",
+      "used_percent": 100.0,
+      "resets_at": "2026-12-29T20:52:22Z"
+     }
+    ]
+   }
+  },
+  {
+   "case": "quota-two-windows",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-d372-7f51-8585-b2862e82b745\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"You’ve hit your usage limit. Try again at Dec 29th, 2026 8:52 PM.\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"You’ve hit your usage limit. Try again at Dec 29th, 2026 8:52 PM.\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:43Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "usage_limit_exceeded",
+     "http_status": null,
+     "lost_stream": false
+    },
+    "windows": [
+     {
+      "name": "5h",
+      "used_percent": 100.0,
+      "resets_at": "2026-12-25T08:15:42Z"
+     },
+     {
+      "name": "weekly",
+      "used_percent": 100.0,
+      "resets_at": "2026-12-29T20:52:22Z"
+     }
+    ]
+   }
+  },
+  {
+   "case": "billing-credits",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-d423-7fb2-8b1a-4390e64c9c73\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"Your workspace is out of credits. Ask your workspace owner to refill in order to continue.\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"Your workspace is out of credits. Ask your workspace owner to refill in order to continue.\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:43Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "usage_limit_exceeded",
+     "http_status": null,
+     "lost_stream": false
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "billing-quota-code",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-d4e1-7a50-9749-a9de624315d5\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"Quota exceeded. Check your plan and billing details.\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"Quota exceeded. Check your plan and billing details.\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:43Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "usage_limit_exceeded",
+     "http_status": null,
+     "lost_stream": false
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "auth-401",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-d587-7453-8990-e76434b17815\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"Reconnecting... 1/1 (unexpected status 401 Unauthorized: Your authentication token has expired., url: http://127.0.0.1:44177/v1/responses)\"}",
+    "{\"type\":\"error\",\"message\":\"unexpected status 401 Unauthorized: Your authentication token has expired., url: http://127.0.0.1:44177/v1/responses\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"unexpected status 401 Unauthorized: Your authentication token has expired., url: http://127.0.0.1:44177/v1/responses\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:43Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "http_connection_failed",
+     "http_status": 401,
+     "lost_stream": false
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "transient-429",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-d715-7743-abf7-71d0aba3795e\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests. Try again later. If this keeps happening, check your provider's rate limits.\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"exceeded retry limit, last status: 429 Too Many Requests. Try again later. If this keeps happening, check your provider's rate limits.\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:44Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "response_too_many_failed_attempts",
+     "http_status": 429,
+     "lost_stream": false
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "transient-500",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-d7bf-7571-98d9-53b30b271e2c\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"Reconnecting... 1/1 (We’re currently experiencing high demand, which may cause temporary errors.)\"}",
+    "{\"type\":\"error\",\"message\":\"We’re currently experiencing high demand, which may cause temporary errors.\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"We’re currently experiencing high demand, which may cause temporary errors.\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:44Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "internal_server_error",
+     "http_status": null,
+     "lost_stream": false
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "transient-overload",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-daf0-7291-a630-5776d6d6359b\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"Selected model is at capacity. Please try a different model.\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"Selected model is at capacity. Please try a different model.\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:45Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "server_overloaded",
+     "http_status": null,
+     "lost_stream": false
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "transient-lost-stream",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-dc6a-7aa0-8eeb-c399a57f77ba\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"Reconnecting... 1/1 (stream disconnected before completion: stream closed before response.completed)\"}",
+    "{\"type\":\"error\",\"message\":\"stream disconnected before completion: stream closed before response.completed\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"stream disconnected before completion: stream closed before response.completed\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:45Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "other",
+     "http_status": null,
+     "lost_stream": true
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "failed-bad-request",
+   "profile": "codex",
+   "exit_code": 1,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-dde1-7561-9123-0f3ae0b6de65\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"error\",\"message\":\"{\\\"error\\\": {\\\"type\\\": \\\"invalid_request_error\\\", \\\"message\\\": \\\"bad\\\"}}\"}",
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"{\\\"error\\\": {\\\"type\\\": \\\"invalid_request_error\\\", \\\"message\\\": \\\"bad\\\"}}\"}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:45Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": {
+     "code": "other",
+     "http_status": null,
+     "lost_stream": false
+    },
+    "windows": []
+   }
+  },
+  {
+   "case": "failed-says-limit",
+   "profile": "codex",
+   "exit_code": 0,
+   "stdout": [
+    "{\"type\":\"thread.started\",\"thread_id\":\"01a2abbb-dea1-7c02-97b2-d3f85f6c90d4\"}",
+    "{\"type\":\"turn.started\"}",
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"You've hit your usage limit. Try again at 9:00 AM.\"}}",
+    "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"cached_input_tokens\":0,\"cache_write_input_tokens\":0,\"output_tokens\":1,\"reasoning_output_tokens\":0}}"
+   ],
+   "stderr": [
+    "Reading additional input from stdin. Close stdin to start the turn."
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:45Z",
+    "session": true,
+    "version": "0.180.0",
+    "error": null,
+    "windows": []
+   }
+  },
+  {
+   "case": "exhausted",
+   "profile": "antigravity",
+   "exit_code": 3,
+   "stdout": [
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"3001e3cd-d65d-48e7-b2cf-68f4cfe33a4e\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"user_input\"}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"3001e3cd-d65d-48e7-b2cf-68f4cfe33a4e\",\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"error_message\"}}",
+    "{\"event\":\"result\",\"result\":{\"conversation_id\":\"3001e3cd-d65d-48e7-b2cf-68f4cfe33a4e\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"You have exhausted your quota on this model.\",\"duration_seconds\":0,\"num_turns\":1,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0},\"finished_reason\":\"error\"}}"
+   ],
+   "stderr": [
+    "error: You have exhausted your quota on this model.",
+    "AGY_ERROR: {\"short_error\":\"agent executor error: generating and executing: Error 429, Message: You have exhausted your capacity on this model., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:QUOTA_EXHAUSTED] map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:7200s]]\",\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429,\"code_kind\":\"http\",\"retryable\":true,\"error_id\":\"11f4ce6c-1b4b-44c7-960b-6cbe8cac02b0-1\"}"
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:48Z",
+    "answered": false,
+    "windows": [],
+    "credits_on": false
+   }
+  },
+  {
+   "case": "auth-401",
+   "profile": "antigravity",
+   "exit_code": 3,
+   "stdout": [
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"7bba6d80-72a6-438f-9e8e-211ece3e7279\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"user_input\"}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"7bba6d80-72a6-438f-9e8e-211ece3e7279\",\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"error_message\"}}",
+    "{\"event\":\"result\",\"result\":{\"conversation_id\":\"7bba6d80-72a6-438f-9e8e-211ece3e7279\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"agent executor error: generating and executing: Error 401, Message: Request had invalid authentication credentials., Status: UNAUTHENTICATED, Details: []\",\"duration_seconds\":0,\"num_turns\":1,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0},\"finished_reason\":\"error\"}}"
+   ],
+   "stderr": [
+    "error: agent executor error: generating and executing: Error 401, Message: Request had invalid authentication credentials., Status: UNAUTHENTICATED, Details: []",
+    "AGY_ERROR: {\"short_error\":\"agent executor error: generating and executing: Error 401, Message: Request had invalid authentication credentials., Status: UNAUTHENTICATED, Details: []\",\"status\":\"UNAUTHENTICATED\",\"error_code\":401,\"code_kind\":\"http\",\"retryable\":false,\"error_id\":\"a7c6e103-4b8c-4b2c-9d0f-83e526cf7ad5-1\"}"
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:49Z",
+    "answered": false,
+    "windows": [],
+    "credits_on": false
+   }
+  },
+  {
+   "case": "transient-500",
+   "profile": "antigravity",
+   "exit_code": 3,
+   "stdout": [
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"b341f7f6-f62f-41f4-8707-afcc6fb64f43\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"user_input\"}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"b341f7f6-f62f-41f4-8707-afcc6fb64f43\",\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"error_message\"}}",
+    "{\"event\":\"result\",\"result\":{\"conversation_id\":\"b341f7f6-f62f-41f4-8707-afcc6fb64f43\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"agent executor error: generating and executing: Error 500, Message: boom, Status: INTERNAL, Details: []\",\"duration_seconds\":0,\"num_turns\":1,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0},\"finished_reason\":\"error\"}}"
+   ],
+   "stderr": [
+    "error: agent executor error: generating and executing: Error 500, Message: boom, Status: INTERNAL, Details: []",
+    "AGY_ERROR: {\"short_error\":\"agent executor error: generating and executing: Error 500, Message: boom, Status: INTERNAL, Details: []\",\"status\":\"INTERNAL\",\"error_code\":500,\"code_kind\":\"http\",\"retryable\":false,\"error_id\":\"054c7338-bb70-4aee-ab1c-60b0c0f29a49-1\"}"
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:50Z",
+    "answered": false,
+    "windows": [],
+    "credits_on": false
+   }
+  },
+  {
+   "case": "failed-bad-request",
+   "profile": "antigravity",
+   "exit_code": 3,
+   "stdout": [
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"7a752163-0167-4300-b0ad-379ccc15d433\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"user_input\"}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"7a752163-0167-4300-b0ad-379ccc15d433\",\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"error_message\"}}",
+    "{\"event\":\"result\",\"result\":{\"conversation_id\":\"7a752163-0167-4300-b0ad-379ccc15d433\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"agent executor error: generating and executing: Error 400, Message: bad, Status: INVALID_ARGUMENT, Details: []\",\"duration_seconds\":0,\"num_turns\":1,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0},\"finished_reason\":\"error\"}}"
+   ],
+   "stderr": [
+    "error: agent executor error: generating and executing: Error 400, Message: bad, Status: INVALID_ARGUMENT, Details: []",
+    "AGY_ERROR: {\"short_error\":\"agent executor error: generating and executing: Error 400, Message: bad, Status: INVALID_ARGUMENT, Details: []\",\"status\":\"INVALID_ARGUMENT\",\"error_code\":400,\"code_kind\":\"http\",\"retryable\":false,\"error_id\":\"aa72e296-38db-447b-bf10-38af19ca5c67-1\"}"
+   ],
+   "reading": {
+    "at": "2026-12-25T05:45:50Z",
+    "answered": false,
+    "windows": [],
+    "credits_on": false
+   }
+  },
+  {
+   "case": "failed-print-timeout",
+   "profile": "antigravity",
+   "exit_code": 3,
+   "stdout": [
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"0cd694f7-bf7c-4207-9641-1a175282e8c1\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"user_input\"}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"0cd694f7-bf7c-4207-9641-1a175282e8c1\",\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"error_message\",\"duration_seconds\":0}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"0cd694f7-bf7c-4207-9641-1a175282e8c1\",\"step_index\":2,\"state\":\"DONE\",\"step_type\":\"error_message\",\"duration_seconds\":0}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"0cd694f7-bf7c-4207-9641-1a175282e8c1\",\"step_index\":3,\"state\":\"DONE\",\"step_type\":\"error_message\",\"duration_seconds\":0}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"0cd694f7-bf7c-4207-9641-1a175282e8c1\",\"step_index\":4,\"state\":\"DONE\",\"step_type\":\"error_message\",\"duration_seconds\":0}}",
+    "{\"event\":\"result\",\"result\":{\"conversation_id\":\"0cd694f7-bf7c-4207-9641-1a175282e8c1\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"print timeout after 30s with the turn still in progress; the response is partial\",\"duration_seconds\":23.52902773,\"num_turns\":1,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0},\"finished_reason\":\"print_timeout\"}}"
+   ],
+   "stderr": [
+    "[agy] print timeout after 30s with turn in progress; returning partial output",
+    "error: print timeout after 30s with the turn still in progress; the response is partial",
+    "AGY_ERROR: {\"short_error\":\"print timeout after 30s with the turn still in progress; the response is partial\",\"status\":\"DEADLINE_EXCEEDED\",\"retryable\":false,\"reason\":\"print_timeout\"}"
+   ],
+   "reading": {
+    "at": "2026-12-25T05:46:21Z",
+    "answered": false,
+    "windows": [],
+    "credits_on": false
+   }
+  },
+  {
+   "case": "failed-says-limit",
+   "profile": "antigravity",
+   "exit_code": 0,
+   "stdout": [
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"30748cef-0b1d-4d06-b107-8d356c464440\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"user_input\"}}",
+    "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"30748cef-0b1d-4d06-b107-8d356c464440\",\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"agent_response\",\"text_delta\":\"AGY_ERROR: {\\\"status\\\":\\\"RESOURCE_EXHAUSTED\\\",\\\"error_code\\\":429} You've hit your usage limit. Try again at 9:00 AM.\\n\",\"duration_seconds\":0.004449001,\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":2}}}",
+    "{\"event\":\"result\",\"result\":{\"conversation_id\":\"30748cef-0b1d-4d06-b107-8d356c464440\",\"status\":\"SUCCESS\",\"response\":\"AGY_ERROR: {\\\"status\\\":\\\"RESOURCE_EXHAUSTED\\\",\\\"error_code\\\":429} You've hit your usage limit. Try again at 9:00 AM.\\n\",\"duration_seconds\":0.032593902,\"num_turns\":1,\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":2}}}"
+   ],
+   "stderr": [],
+   "reading": {
+    "at": "2026-12-25T05:46:21Z",
+    "answered": false,
+    "windows": [],
+    "credits_on": false
+   }
+  }
+ ]
+}

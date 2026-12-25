@@ -19,6 +19,7 @@
     { "kit": "scripts/prompt-pin.template.ps1", "target": "scripts/prompt-pin.ps1", "branch": "main", "kind": "script" },
     { "kit": "scripts/seat-container.template.ps1", "target": "scripts/seat-container.ps1", "branch": "main", "kind": "script" },
     { "kit": "scripts/seat-dispatch.template.ps1", "target": "scripts/seat-dispatch.ps1", "branch": "main", "kind": "script" },
+    { "kit": "scripts/seats.template.ps1", "target": "scripts/seats.ps1", "branch": "main", "kind": "script" },
     { "kit": "container/Dockerfile", "target": "{{SP:1:LOOP_HOME}}/container/Dockerfile", "branch": "main", "kind": "container" },
     { "kit": "container/git-guard.sh", "target": "{{SP:1:LOOP_HOME}}/container/git-guard.sh", "branch": "main", "kind": "container" },
     { "kit": "container/proxy.js", "target": "{{SP:1:LOOP_HOME}}/container/proxy.js", "branch": "main", "kind": "container" },

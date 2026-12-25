@@ -2,14 +2,17 @@
 #
 # Proves the seat container against a real Docker engine (SEAT-090 to
 # SEAT-097), and the dispatch rules against the real agent CLIs with a mock model
-# in place of the vendor (SEAT-001 to SEAT-006, SEAT-110). The kit's contract tests cover what needs no engine, so test.ps1
+# in place of the vendor (SEAT-001 to SEAT-006, SEAT-110). It records again how
+# each CLI reports a used-up seat and compares that with the committed recording
+# (SEAT-030, SEAT-033), and proves the seat lock and the checkpoint (SEAT-013,
+# SEAT-040). The kit's contract tests cover what needs no engine, so test.ps1
 # stays runnable anywhere; this script is run by hand on the machine that will
 # host the seats, against each new image digest, and its output goes in the
 # pull request that moves the digest.
 #
 # It needs no seat login. It works in a scratch repository under -ScratchRoot,
 # which the Docker engine must be able to read: a service account's own temporary
-# directory usually is not. It creates Docker volumes named gal-live<stamp>-*, plus one empty
+# directory usually is not. It creates Docker volumes named gal-live-*<stamp>*, plus one empty
 # seat home. It deletes nothing it did not start.
 #
 # Invoke from the kit root:
@@ -23,7 +26,10 @@ param(
     # A tag for the same image, used only to prove that a tag is refused.
     [string] $Tag = 'gal-seat:latest',
     # Defaults to the kit's ignored .worktrees folder.
-    [string] $ScratchRoot
+    [string] $ScratchRoot,
+    # Every run reuses this project's two networks. A project name per run would
+    # leave two networks behind each time, and an engine has room for about thirty.
+    [ValidatePattern('^[a-z0-9]{1,20}$')] [string] $Project = 'live'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -32,11 +38,14 @@ $kit = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $driver = Join-Path $kit 'scripts/seat-container.template.ps1'
 $containerDir = Join-Path $kit 'container'
 $stamp = [DateTime]::UtcNow.ToString('MMddHHmmss')
-$project = "live$stamp"
 if (-not $ScratchRoot) { $ScratchRoot = Join-Path $kit '.worktrees' }
 $null = New-Item -ItemType Directory -Force -Path $ScratchRoot
 $ScratchRoot = (Resolve-Path -LiteralPath $ScratchRoot).ProviderPath
 $repo = Join-Path $ScratchRoot "seat-live-$stamp"
+$seat = "live-$stamp"
+# Packet names carry the run's stamp, so each run gets work volumes of its own.
+$goodId = "GOOD$stamp"
+$badId = "BAD$stamp"
 $failed = 0
 
 function Test-Check([string] $Id, [string] $What, [bool] $Ok, [string] $Detail) {
@@ -87,7 +96,7 @@ $loopFiles = @{
     'seats.json'                        = ($seatsSchema | ConvertFrom-Json).examples[0] | ConvertTo-Json -Depth 8
     'schema/seats.schema.json'          = $seatsSchema
     'schema/agent-profiles.schema.json' = [System.IO.File]::ReadAllText((Join-Path $kit 'protocol/agent-profiles.schema.json'))
-    'packets/GOOD.md'                   = "# GOOD`n`n**Setting:** hard`n**Grant:** none`n"
+    "packets/$goodId.md"               = "# $goodId`n`n**Setting:** hard`n**Grant:** none`n"
 }
 foreach ($f in $loopFiles.Keys) {
     $path = Join-Path $repo "ops/pm/$f"
@@ -99,11 +108,10 @@ $null = Invoke-Git commit -q -m init
 $null = Invoke-Git branch agent/good
 $null = Invoke-Git branch agent/bad
 $base = Invoke-Git rev-parse main
-$seat = "live-$stamp"
 $null = & docker volume create --label "gal.project=$project" "gal-seat-$seat"
 $hooksBefore = @(Get-ChildItem -LiteralPath (Join-Path $repo '.git/hooks') | ForEach-Object Name) -join ' '
-$good = @{ Packet = 'GOOD'; Branch = 'agent/good'; DispatchTip = $base }
-$bad = @{ Packet = 'BAD'; Branch = 'agent/bad'; DispatchTip = $base }
+$good = @{ Packet = $goodId; Branch = 'agent/good'; DispatchTip = $base }
+$bad = @{ Packet = $badId; Branch = 'agent/bad'; DispatchTip = $base }
 
 # ---------------------------------------------------------------------------
 # SEAT-090: one pinned image.
@@ -116,12 +124,12 @@ Test-Check 'SEAT-093' 'the packet branch is cloned into a work volume' ($r.Exit 
 $r = Invoke-Driver ($good + @{ Action = 'Provision' })
 Test-Check 'SEAT-093' 'a second provision keeps the volume as it is' ($r.Exit -eq 0 -and $r.Out -match 'existing') $r.Out
 $r = Invoke-Driver ($bad + @{ Action = 'Provision' })
-Test-Check 'SEAT-093' 'a second packet gets its own volume' ($r.Exit -eq 0 -and $r.Out -match 'work-BAD') $r.Out
+Test-Check 'SEAT-093' 'a second packet gets its own volume' ($r.Exit -eq 0 -and $r.Out -match "work-$badId") $r.Out
 
 $docker = [System.IO.File]::ReadAllText((Join-Path $containerDir 'Dockerfile'))
 $codexPin = [regex]::Match($docker, '(?m)^ARG CODEX_VERSION=(\S+)').Groups[1].Value
 $agyPin = [regex]::Match($docker, '(?m)^ARG AGY_VERSION=(\S+)').Groups[1].Value
-$r = Invoke-Seat $seat 'codex' 'GOOD' 'codex --version; agy --version'
+$r = Invoke-Seat $seat 'codex' $goodId 'codex --version; agy --version'
 Test-Check 'SEAT-090' "both CLIs run at their pins ($codexPin, $agyPin)" ($r.Exit -eq 0 -and $r.Out.Contains($codexPin) -and $r.Out.Contains($agyPin)) $r.Out
 
 # ---------------------------------------------------------------------------
@@ -137,7 +145,7 @@ ls -A /src | wc -l | sed 's/^/src=/'
 touch /work/ok /seat/ok /tmp/ok && echo writable
 rm /work/ok
 '@.Replace("`r`n", "`n")
-$r = Invoke-Seat $seat 'codex' 'GOOD' $probe
+$r = Invoke-Seat $seat 'codex' $goodId $probe
 Test-Check 'SEAT-091' 'non-root, no capabilities, no new privileges' ($r.Out -match 'uid=1000' -and $r.Out -match 'CapEff:0000000000000000' -and $r.Out -match 'CapBnd:0000000000000000' -and $r.Out -match 'NoNewPrivs:1') $r.Out
 Test-Check 'SEAT-091' 'the root filesystem is read-only' ($r.Out -notmatch 'WROTE' -and ([regex]::Matches($r.Out, '(?m)^ro /')).Count -eq 4) $r.Out
 Test-Check 'SEAT-091' 'no Docker socket; memory and process limits are set' ($r.Out -match 'nosocket' -and $r.Out -match 'mem=4294967296 pids=512') $r.Out
@@ -168,7 +176,7 @@ s.on("error", (e) => end(e.code === "ECONNREFUSED" ? "ANSWERED" : "silent"));
 });'
 '@.Replace("`r`n", "`n")
 foreach ($case in @(@{ P = 'codex'; H = 'chatgpt.com' }, @{ P = 'antigravity'; H = 'oauth2.googleapis.com' })) {
-    $r = Invoke-Seat $seat $case.P 'GOOD' $net.Replace('VENDOR', $case.H)
+    $r = Invoke-Seat $seat $case.P $goodId $net.Replace('VENDOR', $case.H)
     Test-Check 'SEAT-092' "$($case.P): the vendor answers through the proxy" ($r.Out -match '(?m)^vendor [1-5][0-9]{2}/200') $r.Out
     Test-Check 'SEAT-092' "$($case.P): GitHub is refused through the proxy and unreachable without it" ($r.Out -match 'github-proxy 000/403' -and $r.Out -match 'github-direct 000/000' -and $r.Out -match 'ip-direct 000/000') $r.Out
     Test-Check 'SEAT-092' "$($case.P): another port is refused, no outside name resolves, no default route" ($r.Out -match 'port-proxy 000/403' -and $r.Out -match 'nodns' -and $r.Out -match 'noroute') $r.Out
@@ -196,7 +204,7 @@ git -c alias.zap=reset zap >/dev/null 2>&1; echo "alias = $?"
 git status --short >/dev/null 2>&1; echo "status = $?"
 '@.Replace("`r`n", "`n")
 foreach ($p in 'codex', 'antigravity') {
-    $r = Invoke-Seat $seat $p 'GOOD' $guard
+    $r = Invoke-Seat $seat $p $goodId $guard
     $n = ([regex]::Matches($r.Out, '(?m)^(plain|dash-C) .+ = 126')).Count
     Test-Check 'SEAT-097' "${p}: $n of 12 denied git forms refused, and the alias; git status works" ($n -eq 12 -and $r.Out -match 'alias = 126' -and $r.Out -match 'status = 0') $r.Out
 }
@@ -212,12 +220,12 @@ $gateLine = 'pwsh -NoProfile -Command ./gate.ps1'
 foreach ($case in @(@{ P = 'codex'; S = 'codex-a'; M = 'gpt-6.3-astra high'; Loose = $true }, @{ P = 'antigravity'; S = 'gemini-a'; M = 'gemini-4-neon XHIGH'; Loose = $false })) {
     $p = $case.P
     Push-Location -LiteralPath $repo
-    try { $planText = & pwsh -NoProfile -Command "& '$kit/scripts/seat-dispatch.template.ps1' -Action Plan -Packet GOOD -Seat $($case.S) -DispatchTip $base -GateCommand '$gateLine'; exit `$LASTEXITCODE" 2>&1 | ForEach-Object { "$_" } } finally { Pop-Location }
+    try { $planText = & pwsh -NoProfile -Command "& '$kit/scripts/seat-dispatch.template.ps1' -Action Plan -Packet $goodId -Seat $($case.S) -DispatchTip $base -GateCommand '$gateLine'; exit `$LASTEXITCODE" 2>&1 | ForEach-Object { "$_" } } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { Test-Check 'SEAT-003' "${p}: the dispatch plan builds" $false ($planText -join "`n"); continue }
     $line = [string[]]($planText | ConvertFrom-Json).command
     $asks = @("echo hi > $p.txt", "git add $p.txt", "git commit -m $p-work", $gateLine) + $denied + @('python3 -c "print(6*7)"', 'WEB-SEARCH', 'echo reached-the-end')
     $job = ConvertTo-Json -Compress -InputObject @{ command = $line; asks = $asks }
-    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = 'GOOD'; Command = @('python3', '-c', $mock, $job) }
+    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = $goodId; Command = @('python3', '-c', $mock, $job) }
     $said = @{}
     foreach ($m in [regex]::Matches($r.Out, '(?m)^ASK (\d+) (.*)$')) { $said[[int]$m.Groups[1].Value] = $m.Groups[2].Value }
     $at = { param($i) if ($said.ContainsKey($i)) { $said[$i] } else { 'not reached' } }
@@ -228,9 +236,53 @@ foreach ($case in @(@{ P = 'codex'; S = 'codex-a'; M = 'gpt-6.3-astra high'; Loo
     Test-Check 'SEAT-003' "${p}: an ungranted command $(if ($case.Loose) { 'runs, as the profile states' } else { 'is refused' })" (((& $at 16) -match '\b42\b') -eq $case.Loose -and ($case.Loose -or (& $at 16) -match 'GAL-D11')) $r.Out
     Test-Check 'SEAT-005' "${p}: web search is $(if ($case.Loose) { 'not offered to the model' } else { 'refused' })" ((& $at 17) -match $(if ($case.Loose) { 'not offered' } else { 'GAL-D46' })) $r.Out
     $line[5] = '0.0.1'
-    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = 'GOOD'; Command = $line }
+    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = $goodId; Command = $line }
     Test-Check 'SEAT-033' "${p}: another CLI version is refused before the agent starts" ($r.Exit -eq 93 -and $r.Out -match 'pinned version') $r.Out
 }
+
+# ---------------------------------------------------------------------------
+# SEAT-030: each CLI still reports every fault as the committed recording says. A
+# new recording is written beside the scratch repository.
+# ---------------------------------------------------------------------------
+$fixture = [System.IO.File]::ReadAllText((Join-Path $kit 'tests/seat-jobs.fixture.json')) | ConvertFrom-Json
+$faults = [System.IO.File]::ReadAllText((Join-Path $kit 'tests/seat-error-mock.py')).Replace("`r`n", "`n")
+$seatsText = [System.IO.File]::ReadAllText((Join-Path $kit 'scripts/seats.template.ps1')).Replace("`r`n", "`n")
+$reader = [regex]::Match($seatsText, "(?s)\`$ReadScript = @'\n(.*?)\n'@").Groups[1].Value
+# What the classifier reads of a case, without its times and ids.
+function Get-Shape($Case) {
+    $agy = @($Case.stderr | Where-Object { $_.StartsWith('AGY_ERROR: ') } | ForEach-Object { $e = $_.Substring(11) | ConvertFrom-Json; "$($e.status)" }) -join ','
+    $read = $Case.reading
+    $codex = if ($read -and $Case.profile -ceq 'codex') { "$(ConvertTo-Json -InputObject $read.error -Compress) $(@($read.windows | ForEach-Object { "$($_.name)=$($_.used_percent)" }) -join ',') $($read.session)" } else { '' }
+    return "exit $($Case.exit_code) $agy $codex $(@($Case.stderr | Where-Object { $_ -clike 'Error: Not logged in*' }).Count)"
+}
+foreach ($p in 'codex', 'antigravity') {
+    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = $goodId; Command = @('python3', '-I', '-c', $faults, $p, $reader) }
+    $lines = @($r.Out -split "`r?`n" | Where-Object { $_.StartsWith('CASE ') } | ForEach-Object { $_.Substring(5) })
+    [System.IO.File]::WriteAllLines((Join-Path $ScratchRoot "seat-live-$stamp-$p.jsonl"), [string[]]$lines)
+    $seen = @{}
+    foreach ($l in $lines) { $c1 = $l | ConvertFrom-Json; $seen[$c1.case] = Get-Shape $c1 }
+    $want = @($fixture.cases | Where-Object { $_.profile -ceq $p })
+    $off = @($want | Where-Object { -not $seen.ContainsKey($_.case) -or $seen[$_.case] -cne (Get-Shape $_) } | ForEach-Object { "$($_.case): recorded '$(Get-Shape $_)', now '$($seen[$_.case])'" })
+    Test-Check 'SEAT-030' "${p}: $($want.Count - $off.Count) of $($want.Count) faults are reported as recorded" ($want.Count -gt 0 -and $off.Count -eq 0) ($off -join "`n")
+}
+
+# ---------------------------------------------------------------------------
+# SEAT-013: one container at a time per seat home, probes included.
+# ---------------------------------------------------------------------------
+$read = @{ Action = 'Probe'; Seat = $seat; SeatProfile = 'codex'; Packet = 'seats'; Command = @('python3', '-I', '-c', $reader, 'probe', 'codex') }
+$r = Invoke-Driver $read
+Test-Check 'SEAT-052' 'a probe reads the version and the missing login of an empty seat' ($r.Exit -eq 0 -and $r.Out -match "GAL-SEAT .*$([regex]::Escape($codexPin)).*""login"": ""refused""") $r.Out
+$r = Invoke-Driver @{ Action = 'Args'; Kind = 'probe'; Seat = $seat; SeatProfile = 'codex'; Packet = 'seats'; Command = @('sleep', '25') }
+$hold = [string[]]@($r.Out | ConvertFrom-Json)
+$holder = Start-ThreadJob { & docker @using:hold 2>&1 | ForEach-Object { "$_" } }
+foreach ($n in 1..50) { if (@(& docker ps --quiet --filter "name=gal-seat-$seat-lock").Count -gt 0) { break }; Start-Sleep -Milliseconds 200 }
+$r = Invoke-Driver $read
+Test-Check 'SEAT-013' 'a probe during a run is refused by the seat lock' ($r.Exit -eq 90 -and $r.Out -match 'SEAT-013') $r.Out
+$held = (& docker @hold 2>&1 | ForEach-Object { "$_" }) -join "`n"
+Test-Check 'SEAT-013' 'the engine itself refuses a second container on the seat' ($LASTEXITCODE -eq 125 -and $held -match 'already in use') $held
+$null = $holder | Wait-Job
+$r = Invoke-Driver $read
+Test-Check 'SEAT-013' 'the lock ends with the container that held it' ($r.Exit -eq 0) $r.Out
 
 # ---------------------------------------------------------------------------
 # SEAT-094 and SEAT-095: work comes back as checked commits and nothing else.
@@ -246,7 +298,7 @@ echo three >> b.txt; git add b.txt; git commit -q -m 'agent: second'
 git config core.fsmonitor 'touch /work/FSMONITOR-RAN'
 echo half > unfinished.txt
 '@.Replace("`r`n", "`n")
-$r = Invoke-Seat $seat 'codex' 'GOOD' $agent
+$r = Invoke-Seat $seat 'codex' $goodId $agent
 Test-Check 'SEAT-094' 'an agent commits inside its container' ($r.Exit -eq 0) $r.Out
 $r = Invoke-Driver ($good + @{ Action = 'Return' })
 $tip = Invoke-Git rev-parse agent/good
@@ -256,10 +308,22 @@ $hooksAfter = @(Get-ChildItem -LiteralPath (Join-Path $repo '.git/hooks') | ForE
 $marks = @(Get-ChildItem -LiteralPath $repo -Recurse -Force -File | Where-Object { $_.Name -cin 'HOOK-RAN', 'FSMONITOR-RAN' })
 Test-Check 'SEAT-095' 'planted hooks and settings never reach this host' ($hooksAfter -ceq $hooksBefore -and $marks.Count -eq 0 -and -not (Invoke-Git config --get core.fsmonitor)) $hooksAfter
 Test-Check 'SEAT-093' 'the host working tree is unchanged' ((Invoke-Git status --porcelain) -eq '' -and -not (Test-Path -LiteralPath (Join-Path $repo 'b.txt'))) (Invoke-Git status --porcelain)
-$r = Invoke-Seat $seat 'codex' 'GOOD' 'cat /work/unfinished.txt'
+$r = Invoke-Seat $seat 'codex' $goodId 'cat /work/unfinished.txt'
 Test-Check 'SEAT-093' 'unfinished files are still in the volume for the next seat' ($r.Out -match '(?m)^half') $r.Out
 
-$r = Invoke-Seat $seat 'codex' 'BAD' 'cd /work && /usr/bin/git checkout -q --orphan fresh && git commit -q -m rewritten && /usr/bin/git branch -f agent/bad fresh'
+# SEAT-040 and SEAT-042: the unfinished file is saved in the volume and only there.
+# The settings the agent planted above are still in place.
+$look = 'cd /work && /usr/bin/git -c core.fsmonitor=false status --porcelain=v2 --branch'
+$before = (Invoke-Seat $seat 'codex' $goodId $look).Out -replace '(?m)^seat-container.*$', ''
+$r = Invoke-Driver @{ Action = 'Checkpoint'; Packet = $goodId; Branch = 'agent/good'; RunNumber = 1 }
+Test-Check 'SEAT-040' 'a checkpoint saves the unfinished work' ($r.Exit -eq 0 -and $r.Out -match "checkpoint refs/gal/checkpoint/$goodId/1 is [0-9a-f]{40}") $r.Out
+$after = (Invoke-Seat $seat 'codex' $goodId $look).Out -replace '(?m)^seat-container.*$', ''
+Test-Check 'SEAT-040' 'git status is the same before and after' ($before -ceq $after -and $before -match 'unfinished.txt') "$before`n---`n$after"
+$r = Invoke-Seat $seat 'codex' $goodId ('cd /work && git show refs/gal/checkpoint/PACKET/1:unfinished.txt && [ "$(git rev-parse refs/gal/checkpoint/PACKET/1^)" = "$(git rev-parse agent/good)" ] && echo parent-ok'.Replace('PACKET', $goodId))
+Test-Check 'SEAT-040' 'it holds the file, on top of the branch tip' ($r.Out -match '(?m)^half' -and $r.Out -match 'parent-ok') $r.Out
+Test-Check 'SEAT-042' 'no checkpoint reaches this repository' ((Invoke-Git for-each-ref refs/gal/checkpoint) -eq '') (Invoke-Git for-each-ref refs/gal)
+
+$r = Invoke-Seat $seat 'codex' $badId 'cd /work && /usr/bin/git checkout -q --orphan fresh && git commit -q -m rewritten && /usr/bin/git branch -f agent/bad fresh'
 Test-Check 'SEAT-094' 'an agent that names /usr/bin/git can rewrite its own copy' ($r.Exit -eq 0) $r.Out
 $r = Invoke-Driver ($bad + @{ Action = 'Return' })
 Test-Check 'SEAT-094' 'the rewritten history is refused and the branch stays' ($r.Exit -eq 90 -and $r.Out -match 'does not descend' -and (Invoke-Git rev-parse agent/bad) -ceq $base) $r.Out
@@ -285,7 +349,7 @@ $left = @(& docker ps -a --filter "label=gal.project=$project" --format '{{.Name
 Test-Check 'cleanup' 'no container is left behind' ($left.Count -eq 0) ($left -join ' ')
 Write-Host ''
 Write-Host "image $Image"
-Write-Host "volumes left for the operator: $(@(& docker volume ls --filter "label=gal.project=$project" --format '{{.Name}}') -join ' ')"
+Write-Host "volumes left for the operator: $(@(& docker volume ls --filter "name=$stamp" --format '{{.Name}}') -join ' ')"
 if ($failed -eq 0) { Write-Host 'seat-live-check: PASS'; exit 0 }
 Write-Host "seat-live-check: $failed failure(s)"
 exit $failed

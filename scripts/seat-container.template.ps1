@@ -21,6 +21,11 @@
     Run        Runs -Command in the seat's container, on the work volume, with
                the seat's own home and a network whose only way out is the
                profile's allowlist proxy. Exits with the command's exit code.
+    Probe      Runs -Command with the seat's home and network but no work volume,
+               to read the seat's login and limits (SEAT-013).
+    Checkpoint Saves the unfinished files in the work volume as a commit at
+               refs/gal/checkpoint/<packet>/<run>, in a container with no network.
+               The branch, the index and the files stay as they were (SEAT-040).
     Return     Bundles the commits after -DispatchTip in a container with no
                network, then imports the bundle.
     Import     Verifies -BundlePath, fetches it to refs/gal/incoming/<packet>,
@@ -40,6 +45,10 @@
   the labels gal.project and gal.packet, so the operator can find them. A seat's
   home volume is named gal-seat-<seat> and holds its login; never remove it.
 
+  A seat home serves one container at a time. Every container that mounts it is
+  named gal-seat-<seat>-lock, and Docker gives a name to one container only, so
+  the lock ends with the container and cannot go stale (SEAT-013).
+
   Exit 90: refused before anything ran, or a returned bundle was refused.
   Exit 91: docker or git failed. Other codes from Run and Gate belong to the
   command; 124 means it reached -TimeoutSeconds.
@@ -50,7 +59,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Build', 'Provision', 'Run', 'Return', 'Import', 'Gate', 'Args', 'Check')]
+    [ValidateSet('Build', 'Provision', 'Run', 'Probe', 'Checkpoint', 'Return', 'Import', 'Gate', 'Args', 'Check')]
     [string] $Action,
 
     # The seat image, by digest: name@sha256:<64 hex>, or a bare sha256:<64 hex>.
@@ -66,7 +75,10 @@ param(
     [string] $Branch,
     [string] $DispatchTip,
 
-    # The program and its arguments, for Run and Gate.
+    # Checkpoint only: the run's number in the cursor.
+    [ValidateRange(1, 9999)] [int] $RunNumber = 1,
+
+    # The program and its arguments, for Run, Probe and Gate.
     [string[]] $Command,
     [ValidateRange(1, 86400)] [int] $TimeoutSeconds = 14400,
 
@@ -87,7 +99,7 @@ param(
     [string] $BundlePath,
     [ValidateRange(1, 4096)] [int] $MaxBundleMB = 512,
 
-    [ValidateSet('agent', 'git', 'gate', 'proxy')] [string] $Kind = 'agent',
+    [ValidateSet('agent', 'probe', 'git', 'gate', 'proxy')] [string] $Kind = 'agent',
     [string] $ArgsPath
 )
 $ErrorActionPreference = 'Stop'
@@ -159,7 +171,7 @@ function Get-ArgFinding([string] $ForKind, [string[]] $Argv, [string] $ForSeat) 
 
     # The network each kind may join.
     $nets = @($values | Where-Object { $_.Name -ceq '--network' } | ForEach-Object { $_.Value })
-    $wantNet = switch -CaseSensitive ($ForKind) { 'agent' { '^gal-[A-Za-z0-9-]+-net$' } 'proxy' { '^bridge$' } default { '^none$' } }
+    $wantNet = switch -CaseSensitive ($ForKind) { { $_ -cin 'agent', 'probe' } { '^gal-[A-Za-z0-9-]+-net$' } 'proxy' { '^bridge$' } default { '^none$' } }
     if ($nets.Count -ne 1 -or $nets[0] -cnotmatch $wantNet) { $findings.Add("--network must be given once and match $wantNet for kind $ForKind (SEAT-092)") }
 
     # Mounts are exact per kind, so the Docker socket, a Windows folder and
@@ -170,6 +182,7 @@ function Get-ArgFinding([string] $ForKind, [string[]] $Argv, [string] $ForSeat) 
     $seatHome = '^type=volume,src=gal-seat-' + [regex]::Escape($ForSeat) + ',dst=/seat$'
     $permitted = switch -CaseSensitive ($ForKind) {
         'agent' { , @($work, $seatHome) }
+        'probe' { , @($seatHome) }
         'git' { , @($work, $source) }
         'gate' { , @($work) }
         'proxy' { , @() }
@@ -177,8 +190,12 @@ function Get-ArgFinding([string] $ForKind, [string[]] $Argv, [string] $ForSeat) 
     foreach ($m in $mounts) {
         if (@($permitted | Where-Object { $m -cmatch $_ }).Count -eq 0) { $findings.Add("mount '$m' is not permitted for kind $ForKind (SEAT-091)") }
     }
-    if ($ForKind -cne 'proxy' -and @($mounts | Where-Object { $_ -cmatch $work }).Count -ne 1) { $findings.Add('the work volume must be mounted once at /work') }
-    if ($ForKind -ceq 'agent' -and (-not $ForSeat -or @($mounts | Where-Object { $_ -cmatch $seatHome }).Count -ne 1)) { $findings.Add("the seat's own home must be mounted once at /seat (SEAT-091)") }
+    if ($ForKind -cnotin 'proxy', 'probe' -and @($mounts | Where-Object { $_ -cmatch $work }).Count -ne 1) { $findings.Add('the work volume must be mounted once at /work') }
+    if ($ForKind -cin 'agent', 'probe') {
+        if (-not $ForSeat -or @($mounts | Where-Object { $_ -cmatch $seatHome }).Count -ne 1) { $findings.Add("the seat's own home must be mounted once at /seat (SEAT-091)") }
+        $names = @($values | Where-Object { $_.Name -ceq '--name' } | ForEach-Object { $_.Value })
+        if ($names.Count -ne 1 -or $names[0] -cne "gal-seat-$ForSeat-lock") { $findings.Add("--name must be given once, as gal-seat-$ForSeat-lock, which is the seat's lock (SEAT-013)") }
+    }
     return , $findings.ToArray()
 }
 
@@ -205,7 +222,11 @@ function Get-ProxyBase {
 
 function New-ContainerArg([string] $ForKind, [string] $Volume, [string] $GitDir, [string[]] $Inner) {
     $stamp = [guid]::NewGuid().ToString('N').Substring(0, 8)
-    $name = if ($ForKind -ceq 'proxy') { "$(Get-ProxyBase)-proxy" } else { "gal-$Project-$ForKind-$Packet-$stamp" }
+    $name = switch -CaseSensitive ($ForKind) {
+        'proxy' { "$(Get-ProxyBase)-proxy" }
+        { $_ -cin 'agent', 'probe' } { "gal-seat-$Seat-lock" }
+        default { "gal-$Project-$ForKind-$Packet-$stamp" }
+    }
     $argv = [System.Collections.Generic.List[string]]::new()
     $add = { foreach ($a in $args) { $argv.Add([string]$a) } }
     & $add 'run' '--rm' '--init' '--read-only'
@@ -218,11 +239,12 @@ function New-ContainerArg([string] $ForKind, [string] $Volume, [string] $GitDir,
     switch -CaseSensitive ($ForKind) {
         'proxy' { & $add '--detach' '--network' 'bridge' }
         'agent' { & $add '--network' "$(Get-ProxyBase)-net" '--mount' "type=volume,src=$Volume,dst=/work" '--mount' "type=volume,src=gal-seat-$Seat,dst=/seat" }
+        'probe' { & $add '--network' "$(Get-ProxyBase)-net" '--mount' "type=volume,src=gal-seat-$Seat,dst=/seat" }
         default { & $add '--network' 'none' '--mount' "type=volume,src=$Volume,dst=/work" }
     }
     if ($ForKind -ceq 'git' -and $GitDir) { & $add '--mount' "type=bind,src=$GitDir,dst=/src,readonly" }
-    if ($ForKind -cne 'proxy') { & $add '--workdir' '/work' }
-    if ($ForKind -ceq 'agent') {
+    if ($ForKind -cne 'proxy') { & $add '--workdir' $(if ($ForKind -ceq 'probe') { '/tmp' } else { '/work' }) }
+    if ($ForKind -cin 'agent', 'probe') {
         & $add '--env' 'HOME=/seat' '--env' 'CODEX_HOME=/seat'
         & $add '--env' "GIT_AUTHOR_NAME=GAL agent ($Seat)" '--env' "GIT_COMMITTER_NAME=GAL agent ($Seat)"
         & $add '--env' 'GIT_AUTHOR_EMAIL=agent@gal.invalid' '--env' 'GIT_COMMITTER_EMAIL=agent@gal.invalid'
@@ -312,6 +334,29 @@ $g clone -q --no-tags --single-branch -b "$1" /src /work
 $g -C /work remote remove origin
 [ "$($g -C /work rev-parse HEAD)" = "$2" ] || { echo mismatch; exit 3; }
 echo cloned
+'@.Replace("`r`n", "`n")
+
+# Saves every unfinished file as one commit on top of the branch tip. It works in
+# an index of its own, so git status is the same before and after. A second call
+# for the same run keeps the first commit. Prints the commit, or clean.
+$CheckpointScript = @'
+set -eu
+g() { git -C "$repo" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 "$@"; }
+[ ! -x /usr/bin/git ] || PATH="/usr/bin:$PATH"
+repo=$1 ref=$3
+if g rev-parse --verify --quiet "$ref^{commit}"; then exit 0; fi
+tip=$(g rev-parse --verify "refs/heads/$2^{commit}")
+box=$(mktemp -d)
+export GIT_INDEX_FILE="$box/index"
+g read-tree "$tip"
+g add --all >&2
+tree=$(g write-tree)
+[ "$tree" != "$(g rev-parse "$tip^{tree}")" ] || { echo clean; exit 0; }
+export GIT_AUTHOR_NAME='GAL checkpoint' GIT_AUTHOR_EMAIL=checkpoint@gal.invalid
+export GIT_COMMITTER_NAME='GAL checkpoint' GIT_COMMITTER_EMAIL=checkpoint@gal.invalid
+commit=$(g commit-tree "$tree" -p "$tip" -m "Unfinished work, saved as $ref")
+g update-ref "$ref" "$commit" 0000000000000000000000000000000000000000
+echo "$commit"
 '@.Replace("`r`n", "`n")
 
 function New-Clone([string] $Volume, [string] $VolumeKind) {
@@ -418,9 +463,9 @@ if ($Action -ceq 'Build') {
 Assert-Name 'Project' $Project
 Assert-Name 'Packet' $Packet
 if ($Action -cne 'Import') { Assert-Image }
-$needsSeat = $Action -ceq 'Run' -or ($Action -ceq 'Args' -and $Kind -ceq 'agent')
+$needsSeat = $Action -cin 'Run', 'Probe' -or ($Action -ceq 'Args' -and $Kind -cin 'agent', 'probe')
 if ($needsSeat) { Assert-Name 'Seat' $Seat }
-if ($Action -cin 'Run', 'Gate' -and @($Command).Where({ $_ }).Count -eq 0) { Stop-Seat $ExitRefused "-Command is required for $Action" }
+if ($Action -cin 'Run', 'Probe', 'Gate' -and @($Command).Where({ $_ }).Count -eq 0) { Stop-Seat $ExitRefused "-Command is required for $Action" }
 $workVolume = "gal-$Project-work-$Packet"
 
 if ($Action -ceq 'Args') {
@@ -431,11 +476,14 @@ if ($Action -ceq 'Args') {
     exit 0
 }
 
-if ($Action -ceq 'Run') {
-    if ((Invoke-Tool 'docker' @('volume', 'inspect', $workVolume) -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused "work volume $workVolume does not exist; run Provision first" }
+if ($Action -cin 'Run', 'Probe') {
+    $boxKind = if ($Action -ceq 'Run') { 'agent' } else { 'probe' }
+    if ($Action -ceq 'Run' -and (Invoke-Tool 'docker' @('volume', 'inspect', $workVolume) -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused "work volume $workVolume does not exist; run Provision first" }
     if ((Invoke-Tool 'docker' @('volume', 'inspect', "gal-seat-$Seat") -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused "seat home gal-seat-$Seat does not exist; the operator logs the seat in first" }
-    $argv = New-ContainerArg 'agent' $workVolume '' $Command
-    Assert-ContainerArg 'agent' $argv
+    $lock = "gal-seat-$Seat-lock"
+    if ((Invoke-Tool 'docker' @('container', 'inspect', $lock) -AllowFailure).Code -eq 0) { Stop-Seat $ExitRefused "seat $Seat is in use by container $lock (SEAT-013)" }
+    $argv = New-ContainerArg $boxKind $workVolume '' $Command
+    Assert-ContainerArg $boxKind $argv
     $proxy = Start-Proxy
     $code = $ExitEngine
     try {
@@ -446,7 +494,7 @@ if ($Action -ceq 'Run') {
         $null = Invoke-Tool 'docker' @('stop', '--time', '2', $proxy) -AllowFailure
         Write-Line "egress: $(if ($log.Count -gt 0) { $log -join ', ' } else { 'none' })"
     }
-    if ($code -eq 125) { Stop-Seat $ExitEngine 'docker could not start the container' }
+    if ($code -eq 125) { Stop-Seat $ExitEngine "docker could not start the container; another one may have taken $lock first" }
     Write-Line "run ended with exit code $code"
     exit $code
 }
@@ -454,6 +502,18 @@ if ($Action -ceq 'Run') {
 # What is left acts on this repository.
 if ((Invoke-HostGit @('rev-parse', '--git-dir') -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused 'not inside a git repository' }
 Assert-Branch
+if ($Action -ceq 'Checkpoint') {
+    if ((Invoke-Tool 'docker' @('volume', 'inspect', $workVolume) -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused "work volume $workVolume does not exist; there is nothing to save" }
+    $busy = @((Invoke-Tool 'docker' @('ps', '--quiet', '--filter', "volume=$workVolume")).Out | Where-Object { $_ })
+    if ($busy.Count -gt 0) { Stop-Seat $ExitRefused "a container still works on $workVolume; nothing was saved" }
+    $ref = "refs/gal/checkpoint/$Packet/$RunNumber"
+    $r = Invoke-GitBox $workVolume '' @('sh', '-c', $CheckpointScript, 'checkpoint', '/work', $Branch, $ref) -AllowFailure
+    if ($r.Code -ne 0) { Stop-Seat $ExitEngine "the checkpoint exited $($r.Code): $($r.Said)" }
+    if ($r.Out[-1] -ceq 'clean') { Write-Line "nothing unfinished in $workVolume"; exit 0 }
+    if ($r.Out[-1] -cnotmatch '^[0-9a-f]{40}$') { Stop-Seat $ExitEngine "the checkpoint did not name its commit: $($r.Said)" }
+    Write-Line "checkpoint $ref is $($r.Out[-1])"
+    exit 0
+}
 Assert-Commit
 
 switch -CaseSensitive ($Action) {

@@ -206,13 +206,13 @@ A script classifies each terminal job from structured evidence. The supervisor n
 
 ## 5. Proposed ledger entries
 
-Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets, as in GAL-D(48), because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
+Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets, as in GAL-D(49), because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
 
 | Id | Question | Disposition | Rejected, and why |
 | --- | --- | --- | --- |
 | GAL-D46 | How does GAL support more than one agent vendor? | Named profiles with identical fields and one shared rules file. | Editing the dispatch block per install: the second vendor stays a disguised copy of the first. |
 | GAL-D47 | Where does seat identity live? | Static seats in `seats.json` on main, live status in the cursor, provenance in the receipt. | All in the cursor: ungated edits could add a credential. |
-| GAL-D(48) | What proves a seat is exhausted? | Structured evidence, classified by a script. Prose never counts and unknown means failed. | Exit code or message matching: every failure exits 1, and an agent can print any text. |
+| GAL-D48 | What proves a seat is exhausted? | Structured evidence, classified by a script. Prose never counts and unknown means failed. | Exit code or message matching: every failure exits 1, and an agent can print any text. |
 | GAL-D(49) | What happens to unfinished work at exhaustion? | A local checkpoint commit, then the next seat continues in the same worktree. `attempt` does not rise. | Restarting the packet: it pays twice. Committing to the packet branch: scratch files would reach main. |
 | GAL-D(50) | How does a cooling seat come back? | `wake_at` in the cursor, read by the gatekeeper, then a probe. Amends GAL-D34 and GAL-D40. | A sleeping process: it dies on reboot and nothing notices. |
 | GAL-D(51) | Who may review an agent’s work? | A different vendor, as a blocking gate step. No reviewer means wait. | Advisory review: it would be skipped when seats are short, which is when mistakes are likely. |
@@ -226,7 +226,7 @@ Each anchor is text the artifact must contain word for word.
 | --- | --- | --- | --- |
 | GAL-D46 | `prompts/agent-dispatch.md` | Both profiles carry the same fields | operative |
 | GAL-D47 | `protocol/pm-tick.md` | The seat pool | operative |
-| GAL-D(48) | `protocol/pm-tick.md` | Message text alone never cools a seat | operative |
+| GAL-D48 | `protocol/pm-tick.md` | Message text alone never cools a seat | operative |
 | GAL-D(49) | `protocol/pm-tick.md` | Checkpoint before failover | operative |
 | GAL-D(50) | `prompts/gatekeeper.prompt.md` | wake_at has passed or cannot be read | operative |
 | GAL-D(51) | `scripts/gate.template.ps1` | cross-vendor-review | operative |
@@ -256,7 +256,7 @@ Freezing the spec ratifies GAL-D46 to GAL-D(52) as worded in section 5. Pull req
 | S01 | None, report only | Live verification on the laptop, using the operator’s seat logins | 004, 006, 011, 012, 052 | SG0 |
 | S02 | `kit/s02-profiles` | Profiles, `seats.json` schema, rewritten dispatch contract, swap point 5, GAL-D46 | 001 to 006, 010, 014 | S00, SG1 |
 | S03 | `kit/s03-seat-state` | Cursor and receipt schemas, `GAL_AGENT_RUNS` in the gate, commit identity, GAL-D47 | 020 to 022, 060 to 062 | S02 |
-| S04 | `kit/s04-seats-script` | `scripts/seats.ps1` with classify, probe, select and checkpoint, plus fixtures, GAL-D(48) | 013, 015, 016, 023, 024, 030 to 034, 040, 042 | S03 |
+| S04 | `kit/s04-seats-script` | `scripts/seats.ps1` with classify, probe, select and checkpoint, plus fixtures, GAL-D48 | 013, 015, 016, 023, 024, 030 to 034, 040, 042 | S03 |
 | S05 | `kit/s05-failover` | `pm-tick.md`, tick prompt and gatekeeper changes, `seat-wait`, GAL-D(49) and GAL-D(50) | 041, 043 to 047, 050 to 055 | S04 |
 | S06 | `kit/s06-cross-review` | Review schema, Codex reviewer dispatch, blocking gate step, GAL-D(51) | 070 to 075 | S05 |
 | S07 | `kit/s07-seat-status` | Seat panel in the snapshot, its schema and the page | 063 | S03 |
