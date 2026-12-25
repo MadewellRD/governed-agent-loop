@@ -23,7 +23,10 @@
                the output says so. Refused while a container uses the volume.
     Run        Runs -Command in the seat's container, on the work volume, with
                the seat's own home and a network whose only way out is the
-               profile's allowlist proxy. Exits with the command's exit code.
+               profile's allowlist proxy. The gate the agent runs there knows its
+               role, packet and plan unit: GAL_ROLE is agent, GAL_PACKET is -Packet,
+               and -Unit and -UnitCloses become GAL_UNIT and GAL_UNIT_CLOSES.
+               Exits with the command's exit code.
     Probe      Runs -Command with the seat's home and network but no work volume,
                to read the seat's login and limits (SEAT-013).
     Checkpoint Saves the unfinished files in the work volume as a commit at
@@ -110,6 +113,9 @@ param(
     [string] $ReceiptOut,
     # Gate only: the review records of the packet, one JSON file per reviewer.
     [string[]] $Review,
+    # Run only: the plan unit the packet serves, and whether it completes it.
+    [string] $Unit,
+    [string] $UnitCloses,
 
     [string] $BundlePath,
     [ValidateRange(1, 4096)] [int] $MaxBundleMB = 512,
@@ -265,6 +271,12 @@ function New-ContainerArg([string] $ForKind, [string] $Volume, [string] $GitDir,
         & $add '--env' 'GIT_AUTHOR_EMAIL=agent@gal.invalid' '--env' 'GIT_COMMITTER_EMAIL=agent@gal.invalid'
         foreach ($v in 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy') { & $add '--env' "$v=http://galproxy:3128" }
         foreach ($v in 'NO_PROXY', 'no_proxy') { & $add '--env' "$v=127.0.0.1,localhost" }
+        if ($ForKind -ceq 'agent') {
+            # The plain gate command is all an agent is granted, so what the gate
+            # must be told is set here and never taken from this host's variables.
+            & $add '--env' 'GAL_ROLE=agent' '--env' "GAL_PACKET=$Packet"
+            if ($Unit) { & $add '--env' "GAL_UNIT=$Unit" '--env' "GAL_UNIT_CLOSES=$UnitCloses" }
+        }
     } elseif ($ForKind -ceq 'gate') {
         # The gate is not an agent, so it gets the real git ahead of the guard.
         & $add '--env' 'HOME=/tmp' '--env' 'PATH=/usr/bin:/usr/local/bin:/usr/sbin:/usr/local/sbin:/bin:/sbin'
@@ -576,6 +588,9 @@ if ($Action -cin 'Run', 'Probe', 'Gate' -and @($Command).Where({ $_ }).Count -eq
 $workVolume = "gal-$Project-work-$Packet"
 
 if ($Review) { $env:GAL_REVIEWS = Read-ReviewFile $Review }
+if ($Unit -or $UnitCloses) {
+    if ($Unit -cnotmatch '^[A-Z][A-Za-z0-9-]*$' -or $UnitCloses -cnotin 'true', 'false') { Stop-Seat $ExitRefused "-Unit must be a plan unit id with -UnitCloses true or false; got '$Unit' and '$UnitCloses' (GAL-D44)" }
+}
 if ($Action -ceq 'Args') {
     $gitDir = if ($Kind -ceq 'git') { Get-HostGitDir } else { '' }
     $argv = New-ContainerArg $Kind $workVolume $gitDir @($Command)

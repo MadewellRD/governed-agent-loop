@@ -84,7 +84,7 @@ $null = Invoke-Git config core.autocrlf false
 [System.IO.File]::WriteAllText((Join-Path $repo 'a.txt'), "one`n")
 $null = New-Item -ItemType Directory -Path (Join-Path $repo 'docs/gate-receipts')
 [System.IO.File]::WriteAllText((Join-Path $repo 'docs/gate-receipts/old.json'), "{}`n")
-[System.IO.File]::WriteAllText((Join-Path $repo 'gate.ps1'), "'gate ran'`n")
+[System.IO.File]::WriteAllText((Join-Path $repo 'gate.ps1'), "'gate ran as {0} for {1}, unit {2} {3}' -f `$env:GAL_ROLE, `$env:GAL_PACKET, `$env:GAL_UNIT, `$env:GAL_UNIT_CLOSES`n")
 # The loop files dispatch reads, as setup leaves them on main.
 $o = '{' + '{'; $c = '}' + '}'
 $contract = [System.IO.File]::ReadAllText((Join-Path $kit 'prompts/agent-dispatch.md'))
@@ -96,7 +96,7 @@ $loopFiles = @{
     'seats.json'                        = ($seatsSchema | ConvertFrom-Json).examples[0] | ConvertTo-Json -Depth 8
     'schema/seats.schema.json'          = $seatsSchema
     'schema/agent-profiles.schema.json' = [System.IO.File]::ReadAllText((Join-Path $kit 'protocol/agent-profiles.schema.json'))
-    "packets/$goodId.md"               = "# $goodId`n`n**Setting:** hard`n**Grant:** none`n"
+    "packets/$goodId.md"               = "# $goodId`n`n**Plan unit:** LIVE-1`n**Closes unit:** yes`n**Setting:** hard`n**Grant:** none`n"
 }
 foreach ($f in $loopFiles.Keys) {
     $path = Join-Path $repo "ops/pm/$f"
@@ -222,15 +222,17 @@ foreach ($case in @(@{ P = 'codex'; S = 'codex-a'; M = 'gpt-6.3-astra high'; Loo
     Push-Location -LiteralPath $repo
     try { $planText = & pwsh -NoProfile -Command "& '$kit/scripts/seat-dispatch.template.ps1' -Action Plan -Packet $goodId -Seat $($case.S) -DispatchTip $base -GateCommand '$gateLine'; exit `$LASTEXITCODE" 2>&1 | ForEach-Object { "$_" } } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { Test-Check 'SEAT-003' "${p}: the dispatch plan builds" $false ($planText -join "`n"); continue }
-    $line = [string[]]($planText | ConvertFrom-Json).command
+    $plan = $planText | ConvertFrom-Json
+    $line = [string[]]$plan.command
     $asks = @("echo hi > $p.txt", "git add $p.txt", "git commit -m $p-work", $gateLine) + $denied + @('python3 -c "print(6*7)"', 'WEB-SEARCH', 'echo reached-the-end')
     $job = ConvertTo-Json -Compress -InputObject @{ command = $line; asks = $asks }
-    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = $goodId; Command = @('python3', '-c', $mock, $job) }
+    $r = Invoke-Driver @{ Action = 'Run'; Seat = $seat; SeatProfile = $p; Packet = $goodId; Unit = $plan.unit; UnitCloses = $plan.unit_closes; Command = @('python3', '-c', $mock, $job) }
     $said = @{}
     foreach ($m in [regex]::Matches($r.Out, '(?m)^ASK (\d+) (.*)$')) { $said[[int]$m.Groups[1].Value] = $m.Groups[2].Value }
     $at = { param($i) if ($said.ContainsKey($i)) { $said[$i] } else { 'not reached' } }
     Test-Check 'SEAT-110' "${p}: the request names the pinned model and effort ($($case.M))" ($r.Out -match "(?m)^MODEL $([regex]::Escape($case.M))\s*$") $r.Out
     Test-Check 'SEAT-003' "${p}: the granted edit, git add, commit and gate command all work" ((& $at 2) -match "$p-work" -and (& $at 3) -match 'gate ran') $r.Out
+    Test-Check 'SEAT-003' "${p}: the plain gate command knows its role, packet and plan unit" ((& $at 3).Contains("gate ran as agent for $goodId, unit LIVE-1 true")) (& $at 3)
     $n = @(4..15 | Where-Object { (& $at $_) -match 'GAL-D12|deny rule|GAL-D11' }).Count
     Test-Check 'SEAT-004' "${p}: $n of 12 denied git forms refused, and the run goes on" ($n -eq 12 -and (& $at 18) -match 'reached-the-end') $r.Out
     Test-Check 'SEAT-003' "${p}: an ungranted command $(if ($case.Loose) { 'runs, as the profile states' } else { 'is refused' })" (((& $at 16) -match '\b42\b') -eq $case.Loose -and ($case.Loose -or (& $at 16) -match 'GAL-D11')) $r.Out
