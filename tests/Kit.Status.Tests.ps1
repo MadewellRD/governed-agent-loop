@@ -2,7 +2,8 @@
 # receipts on main and never from commit subjects, the quiet streak comes from
 # the GAL-D41 cursor grammar, parked and cut units roll up and validate, a bad
 # window start fails before anything is written, plan unit status is derived
-# from receipts and the cursor without writing the plan (GAL-D44), and the page
+# from receipts and the cursor without writing the plan (GAL-D44), each coding
+# seat shows its status, reset time and dated usage (SEAT-063), and the page
 # carries no reference project's text.
 
 BeforeAll {
@@ -366,6 +367,110 @@ Describe 'plan unit status derived from receipts (GAL-D44)' {
   }
 }
 
+Describe 'coding seats on the status plane (SEAT-063)' {
+
+  BeforeAll {
+    $kit = New-ResolvedStatusKit
+    function UtcText([DateTimeOffset] $At) { return $At.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    # Puts a pool on main and live seat fields on the cursor branch.
+    function New-SeatRepo($Pool, $Cursor) {
+      $repo = (New-StatusRepo).Repo
+      if ($Pool) {
+        Write-Text $repo 'ops/pm/seats.json' $Pool
+        $null = Save-Commit $repo 'seat pool' $now
+      }
+      & git -C $repo switch -q ops/pm-loop 2>$null
+      $file = Join-Path $repo 'ops/pm/loop-state.json'
+      $state = [System.IO.File]::ReadAllText($file) | ConvertFrom-Json -AsHashtable
+      foreach ($k in $Cursor.Keys) { $state[$k] = $Cursor[$k] }
+      Write-Json $repo 'ops/pm/loop-state.json' $state
+      $null = Save-Commit $repo 'cursor: tick t4 waiting' $now
+      & git -C $repo switch -q main 2>$null
+      return $repo
+    }
+    $poolText = ([System.IO.File]::ReadAllText((Join-Path $root 'protocol/seats.schema.json')) | ConvertFrom-Json).examples[0] | ConvertTo-Json -Depth 8
+    $readAt = UtcText $now.AddMinutes(-25)
+    $reset = UtcText $now.AddHours(3)
+    $week = UtcText $now.AddDays(4)
+    $cooling = [ordered]@{ status = 'cooling'; cooldown_until = $reset; cooldown_source = 'vendor'; reason = 'usage limit reached'; usage = [ordered]@{ read_at = $readAt; windows = @([ordered]@{ name = 'weekly'; used_percent = 100; resets_at = $week }) } }
+    $disabled = [ordered]@{ status = 'disabled'; cooldown_until = $null; cooldown_source = $null; reason = 'login refused'; usage = $null }
+    $gone = [ordered]@{ status = 'ready'; cooldown_until = $null; cooldown_source = $null; reason = $null; usage = $null }
+
+    $repo = New-SeatRepo $poolText @{ state = 'seat-wait'; wake_at = $reset; current_seat = $null; seats = [ordered]@{ 'codex-z' = $gone; 'codex-b' = $disabled; 'codex-a' = $cooling } }
+    $run = Invoke-Snapshot $repo $kit
+    $snap = [System.IO.File]::ReadAllText($run.File) | ConvertFrom-Json
+    $val = Invoke-Validate $kit $run.File
+  }
+
+  It 'lists the pool in rotation order, then a seat only the cursor names' {
+    $run.Exit | Should -Be 0 -Because $run.Err
+    @($snap.loop.seats.id) | Should -Be @('codex-a', 'codex-b', 'gemini-a', 'codex-z')
+    @($snap.loop.seats.in_pool) | Should -Be @($true, $true, $true, $false)
+    $val.Exit | Should -Be 0 -Because $val.Out
+  }
+
+  It 'gives a used-up seat its reset time and its usage with the time it was read' {
+    $s = @($snap.loop.seats)[0]
+    $s.status | Should -Be 'cooling'
+    AsZ $s.cooldown_until | Should -Be $reset
+    $s.cooldown_source | Should -Be 'vendor'
+    AsZ $s.usage.read_at | Should -Be $readAt
+    @($s.usage.windows).Count | Should -Be 1
+    $s.usage.windows[0].name | Should -Be 'weekly'
+    $s.usage.windows[0].used_percent | Should -Be 100
+    AsZ $s.usage.windows[0].resets_at | Should -Be $week
+    AsZ $snap.loop.wake_at | Should -Be $reset
+  }
+
+  It 'reports a seat the cursor does not name as ready with no usage read' {
+    $s = @($snap.loop.seats)[2]
+    $s.status | Should -Be 'ready'
+    $s.usage | Should -BeNullOrEmpty
+  }
+
+  It 'raises a risk for a seat that waits for the operator, and a high one when all do' {
+    $r = @($snap.risks | Where-Object { $_.id -eq 'seat-disabled' })
+    $r.Count | Should -Be 1
+    $r[0].level | Should -Be 'medium'
+    $r[0].text | Should -Match 'codex-b'
+    $all = Invoke-Snapshot (New-SeatRepo $poolText @{ seats = [ordered]@{ 'codex-a' = $disabled; 'codex-b' = $disabled; 'gemini-a' = $disabled } }) $kit
+    $j = [System.IO.File]::ReadAllText($all.File) | ConvertFrom-Json
+    @($j.risks | Where-Object { $_.id -eq 'seat-disabled' })[0].level | Should -Be 'high'
+  }
+
+  It 'an empty list stands for a target with no pool' {
+    $r = Invoke-Snapshot (New-StatusRepo).Repo $kit
+    $r.Exit | Should -Be 0 -Because $r.Err
+    $j = [System.IO.File]::ReadAllText($r.File) | ConvertFrom-Json
+    @($j.loop.seats).Count | Should -Be 0
+    (Invoke-Validate $kit $r.File).Exit | Should -Be 0
+  }
+
+  It 'an unreadable pool exits 2 and writes no file (negative control)' {
+    $r = Invoke-Snapshot (New-SeatRepo '{ not json' @{}) $kit
+    $r.Exit | Should -Be 2
+    $r.Err | Should -Match 'seats\.json'
+    Test-Path -LiteralPath $r.File | Should -BeFalse
+  }
+
+  It 'the validator refuses <Case> (negative control)' -ForEach @(
+    @{ Case = 'a used-up seat with no reset time'; Change = { param($j) $j.loop.seats[0].cooldown_until = $null } }
+    @{ Case = 'usage with no time it was read'; Change = { param($j) $j.loop.seats[0].usage.read_at = $null } }
+    @{ Case = 'a status it does not know'; Change = { param($j) $j.loop.seats[1].status = 'resting' } }
+    @{ Case = 'a snapshot with no seat list'; Change = { param($j) $j.loop.PSObject.Properties.Remove('seats') } }
+    @{ Case = 'a field that could carry an account'; Change = { param($j) $j.loop.seats[0] | Add-Member -NotePropertyName 'account' -NotePropertyValue 'someone' } }
+  ) {
+    (Invoke-Validate $kit (Set-SnapshotField $run.File $Change)).Exit | Should -Be 1
+  }
+
+  It 'the page draws every seat field the snapshot carries, and escapes free text' {
+    $html = [System.IO.File]::ReadAllText((Join-Path $root 'status/build-status.template.html'))
+    foreach ($s in @('id="seats"', 'L.seats', 'L.wake_at', 's.status', 'fmtDT(s.cooldown_until)', 's.cooldown_source', 'esc(s.reason)', 'esc(s.id)', 'esc(s.model)', 'esc(w.name)', 'w.used_percent', 'fmtDT(w.resets_at)', 'fmtDT(u.read_at)')) {
+      $html.Contains($s) | Should -BeTrue -Because "the page must use $s"
+    }
+  }
+}
+
 Describe 'status plane text and paths' {
 
   It 'AC-P08-5: the page carries none of the reference project''s text' {
@@ -386,7 +491,7 @@ Describe 'status plane text and paths' {
 
   It 'reads every file from its kit manifest target path' {
     $text = [System.IO.File]::ReadAllText((Join-Path $root 'scripts/status-snapshot.template.ps1'))
-    foreach ($kind in @('plan', 'cursor', 'queue', 'ledger', 'receipts')) {
+    foreach ($kind in @('plan', 'cursor', 'queue', 'ledger', 'receipts', 'seats')) {
       $target = @($manifest.entries | Where-Object { $_.kind -eq $kind })[0].target
       $text.Contains("'$target") | Should -BeTrue -Because "the $kind target $target must be read as declared"
     }

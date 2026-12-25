@@ -512,9 +512,11 @@ derived from the gate receipts on main and the cursor, never stored, so main
 stays gate-only (GAL-D44). The snapshot script reads the tree by ref and emits one
 document with the sha of every source on it; it is deterministic and contains no
 judgment, and a validator refuses to publish anything that fails its schema or
-its arithmetic. The page is a fixed renderer over that document, built once and
-designed once; the status task never writes HTML, it republishes the page with a
-new snapshot beside it.
+its arithmetic. It also lists each coding seat with its status, its reset time
+and the usage the loop last read, dated, because without them a loop that waits
+for a seat looks like a stopped one. The page is a fixed renderer over that
+document, built once and designed once; the status task never writes HTML, it
+republishes the page with a new snapshot beside it.
 
 Projection is the one number people will quote, so it is derived, never chosen:
 merged units per day since the capacity model last changed, remaining units
