@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
   Turns one packet and one seat into the exact agent command, and runs it in
-  the seat's container (GAL-D46, SEAT-001 to SEAT-006, SEAT-101, SEAT-104 and
-  SEAT-110 to SEAT-113).
+  the seat's container (GAL-D46, GAL-D49, SEAT-001 to SEAT-006,
+  SEAT-043 to SEAT-045, SEAT-101, SEAT-104 and SEAT-110 to SEAT-113).
 
 .DESCRIPTION
   The packet states what the agent may run in vendor-neutral terms. The seat's
@@ -54,9 +54,12 @@ param(
 
     # Whether the packet's last reviewed attempt was rejected (SEAT-111).
     [ValidateSet('none', 'rejected')] [string] $PreviousAttempt = 'none',
-    # The setting of the run this one continues after a seat ran out. It wins
-    # over everything else, so a failover never changes the setting.
-    [ValidateSet('', 'normal', 'hard')] [string] $ContinuesSetting = '',
+    # The run this one continues, after that run's seat or vendor stopped it. The
+    # setting is read from that run's own record and wins over everything else,
+    # so a failover never changes it. The prompt then says how to carry on.
+    [ValidateRange(0, 9999)] [int] $ContinuesRun = 0,
+    # MAX_RUNS_PER_PACKET (SEAT-045).
+    [ValidateRange(1, 100)] [int] $MaxRuns = 6,
 
     # The substrate's own limit for the job. The container stops five minutes
     # earlier, so a job that ends by timeout has no container left behind.
@@ -141,10 +144,24 @@ function Get-PacketLine([string] $Text, [string] $Label) {
     return $found[0].Groups[1].Value
 }
 
+function Get-JobDir([int] $Run) {
+    $common = @(& git rev-parse --path-format=absolute --git-common-dir)[0]
+    return Join-Path -Path $common -ChildPath "gal/jobs/$Packet/$Run"
+}
+
+function Get-ContinuedSetting {
+    if ($Action -ceq 'Run' -and $ContinuesRun -ne $RunNumber - 1) { Stop-Dispatch "run $RunNumber can only continue run $($RunNumber - 1), not run $ContinuesRun" }
+    $path = Join-Path -Path (Get-JobDir $ContinuesRun) -ChildPath 'job.json'
+    $setting = ''
+    try { $job = [System.IO.File]::ReadAllText($path) | ConvertFrom-Json; if ($job.packet -ceq $Packet -and $job.run -eq $ContinuesRun) { $setting = $job.setting } } catch { $setting = '' }
+    if ($setting -cnotin 'normal', 'hard') { Stop-Dispatch "$path does not say which setting run $ContinuesRun used" }
+    return $setting
+}
+
 function Get-Setting([string] $Text) {
     $marked = Get-PacketLine $Text 'Setting'
     if ($marked -cnotin 'normal', 'hard') { Stop-Dispatch "packet $Packet has Setting '$marked'; it must be normal or hard" }
-    if ($ContinuesSetting) { return $ContinuesSetting }
+    if ($ContinuesRun -gt 0) { return Get-ContinuedSetting }
     if ($PreviousAttempt -ceq 'rejected') { return 'hard' }
     return $marked
 }
@@ -204,11 +221,16 @@ function Get-SeatFile($Definition, [string[]] $Grant, [string[]] $Deny, [bool] $
 }
 
 # The prompt is the quoted text of agent-dispatch.md, so it has one source.
+function Get-Quoted([string] $Text, [string] $Heading) {
+    $part = [regex]::Match($Text, "(?ms)^## $Heading\s*`$(.*?)(?=^## |\z)").Groups[1].Value
+    $lines = @($part -split "`n" | Where-Object { $_ -cmatch '^>' } | ForEach-Object { $_ -creplace '^> ?', '' })
+    if ($lines.Count -eq 0) { Stop-Dispatch "agent-dispatch.md holds no quoted text under '$Heading'" }
+    return $lines
+}
 function Get-Prompt {
     $text = Get-Committed $MainBranch "$LoopHome/agent-dispatch.md"
-    $part = [regex]::Match($text, '(?ms)^## The prompt\s*$(.*?)(?=^## |\z)').Groups[1].Value
-    $lines = @($part -split "`n" | Where-Object { $_ -cmatch '^>' } | ForEach-Object { $_ -creplace '^> ?', '' })
-    if ($lines.Count -eq 0) { Stop-Dispatch 'agent-dispatch.md holds no quoted prompt' }
+    $lines = @(Get-Quoted $text 'The prompt')
+    if ($ContinuesRun -gt 0) { $lines += @('') + @(Get-Quoted $text 'The continuation') }
     $token = '{' + '{NNN}' + '}'
     $prompt = ($lines -join "`n").Trim().Replace("PKT-$token", $Packet)
     if ($prompt.Contains('{' + '{')) { Stop-Dispatch 'the prompt in agent-dispatch.md holds an unresolved placeholder' }
@@ -238,6 +260,7 @@ function New-Plan {
     $pool = Get-Pool
     $config = @($pool.Seats | Where-Object { $_.id -ceq $Seat })
     if ($config.Count -ne 1) { Stop-Dispatch "seat '$Seat' is not in seats.json" }
+    if ($RunNumber -gt $MaxRuns) { Stop-Dispatch "run $RunNumber of $Packet is past the limit of $MaxRuns runs for one packet (SEAT-045)" }
     $config = $config[0]
     $definition = $pool.Profiles.profiles.($config.profile)
     $text = Get-Committed $DispatchTip "$LoopHome/packets/$Packet.md"
@@ -296,13 +319,12 @@ if ($Action -ceq 'Plan') { [Console]::Out.WriteLine((ConvertTo-Json -InputObject
 
 $runner = @('seat-container.ps1', 'seat-container.template.ps1') | ForEach-Object { Join-Path -Path $PSScriptRoot -ChildPath $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $runner) { Stop-Dispatch 'seat-container.ps1 is not beside this script' }
-$common = @(& git rev-parse --path-format=absolute --git-common-dir)[0]
-$jobDir = Join-Path -Path $common -ChildPath "gal/jobs/$Packet/$RunNumber"
+$jobDir = Get-JobDir $RunNumber
 if (Test-Path -LiteralPath $jobDir) { Stop-Dispatch "$jobDir exists, so run $RunNumber of $Packet was already dispatched; it is not started twice" }
 $null = New-Item -ItemType Directory -Path $jobDir
 function Write-Record([string] $Name, $Object) { [System.IO.File]::WriteAllText((Join-Path $jobDir $Name), (ConvertTo-Json -InputObject $Object).Replace("`r`n", "`n") + "`n") }
 function Get-Clock { return [datetime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [cultureinfo]::InvariantCulture) }
-Write-Record 'job.json' ([ordered]@{ schema = 'gal-seat-job-v1'; packet = $Packet; run = $RunNumber; seat = $plan.seat; profile = $plan.profile; dispatch_tip = $DispatchTip; started_at = Get-Clock })
+Write-Record 'job.json' ([ordered]@{ schema = 'gal-seat-job-v1'; packet = $Packet; run = $RunNumber; seat = $plan.seat; profile = $plan.profile; setting = $plan.setting; continues_run = $ContinuesRun; dispatch_tip = $DispatchTip; started_at = Get-Clock })
 [Console]::Out.WriteLine("seat-dispatch: $Packet on $($plan.seat), $($plan.setting) setting, $($plan.model) at $($plan.effort)")
 $ErrorActionPreference = 'Continue'
 $streams = @{}

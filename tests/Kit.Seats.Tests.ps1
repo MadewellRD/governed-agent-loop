@@ -85,6 +85,21 @@ exit 0
     return New-Loop (@{ state = 'idle'; current_packet = $null; current_seat = $null; job_id = $null; runs = @() } + $Edit) $PoolEdit $Decider
   }
 
+  # A packet whose last run stopped, between two jobs.
+  function New-Waiting([string[]] $Outcomes, [bool] $Unfinished = $false, $Seats = [ordered]@{}) {
+    $loop = New-Loop @{ state = 'seat-wait'; job_id = $null; current_packet = 'PKT-001'; branch = 'agent/PKT-001'; current_seat = 'codex-a'; seats = $Seats }
+    $n = 0
+    $runs = @(foreach ($o in $Outcomes) {
+        $n++
+        $ref = if ($Unfinished -and $n -eq $Outcomes.Count) { "refs/gal/checkpoint/PKT-001/$n" } else { $null }
+        [ordered]@{ run = $n; seat = 'codex-a'; profile = 'codex'; model = 'm'; effort = 'high'; job_id = "job-$n"; started_at = '2026-12-25T05:00:00Z'; ended_at = '2026-12-25T05:10:00Z'; tip_before = $loop.Tip; tip_after = $loop.Tip; outcome = $o; checkpoint_ref = $ref }
+      })
+    $c = [System.IO.File]::ReadAllText($loop.Cursor) | ConvertFrom-Json -AsHashtable
+    $c.runs = $runs
+    [System.IO.File]::WriteAllText($loop.Cursor, (ConvertTo-Json -InputObject $c -Depth 10))
+    return $loop
+  }
+
   function Invoke-Tool([string] $Script, $Loop, [hashtable] $Params, [string] $Reading = '', [string] $Refuse = '') {
     $env:GAL_TEST_PARAMS = ConvertTo-Json -Compress -InputObject $Params
     $env:GAL_TEST_DRIVER = Join-Path $bin $Script
@@ -282,7 +297,9 @@ Describe 'Seat choice (SEAT-023, SEAT-024, SEAT-105)' {
 
   BeforeAll {
     function Invoke-Select($Loop, [hashtable] $More = @{}) {
-      return Invoke-Tool 'seats.ps1' $Loop (@{ Select = $true; Cursor = $Loop.Cursor; Now = $now } + $More)
+      $a = @{ Select = $true; Cursor = $Loop.Cursor; Now = $now }
+      foreach ($k in $More.Keys) { $a[$k] = $More[$k] }
+      return Invoke-Tool 'seats.ps1' $Loop $a
     }
   }
 
@@ -321,6 +338,47 @@ Describe 'Seat choice (SEAT-023, SEAT-024, SEAT-105)' {
     @($r.Json.passed_over).Count | Should -Be 3
   }
 
+  It 'numbers the next run and says what it carries on, after <Label> (SEAT-041, SEAT-045)' -ForEach @(
+    @{ Label = 'a used-up seat with unfinished work'; Outcomes = @('quota'); Ref = $true; Run = 2; Continues = 1; Restore = 1 }
+    @{ Label = 'a used-up seat with nothing unfinished'; Outcomes = @('quota'); Ref = $false; Run = 2; Continues = 1; Restore = 0 }
+    @{ Label = 'a vendor fault'; Outcomes = @('quota', 'transient'); Ref = $true; Run = 3; Continues = 2; Restore = 2 }
+    @{ Label = 'a rejected attempt'; Outcomes = @('quota', 'ended'); Ref = $false; Run = 3; Continues = 0; Restore = 0 }
+  ) {
+    $r = Invoke-Select (New-Waiting $Outcomes $Ref)
+    $r.Exit | Should -Be 0 -Because $r.Said
+    "$($r.Json.run) $($r.Json.continues) $($r.Json.restore) $($r.Json.run_limit)" | Should -BeExactly "$Run $Continues $Restore False"
+  }
+
+  It 'gives a packet six runs and no seventh (SEAT-045)' {
+    $r = Invoke-Select (New-Waiting (@('quota') * 5))
+    "$($r.Json.run) $($r.Json.seat)" | Should -BeExactly '6 codex-a'
+    $r = Invoke-Select (New-Waiting (@('quota') * 6))
+    $r.Json.run_limit | Should -BeTrue
+    $r.Json.seat | Should -BeNullOrEmpty
+    (Invoke-Select (New-Waiting (@('quota') * 6)) @{ MaxRuns = 7 }).Json.seat | Should -BeExactly 'codex-a'
+  }
+
+  It 'gives the time to wait for with <Label> (SEAT-051)' -ForEach @(
+    @{ Label = 'one seat cooling'; A = '2026-12-28T00:00:00Z'; B = ''; Want = '2026-12-28T00:00:00Z' }
+    @{ Label = 'two seats cooling'; A = '2026-12-28T00:00:00Z'; B = '2026-12-26T00:00:00Z'; Want = '2026-12-26T00:00:00Z' }
+    @{ Label = 'every seat disabled'; A = ''; B = ''; Want = $null }
+  ) {
+    $seats = [ordered]@{ 'gemini-a' = $disabled }
+    $seats['codex-a'] = if ($A) { New-Cooling $A } else { $disabled }
+    $seats['codex-b'] = if ($B) { New-Cooling $B } else { $disabled }
+    $loop = New-Waiting @('quota') $true $seats
+    $r = Invoke-Select $loop
+    $r.Json.seat | Should -BeNullOrEmpty
+    ConvertTo-Stamp $r.Json.next_reset | Should -Be $Want
+    # The cursor alone brings the packet back, in a new process, once the time
+    # has passed. Nothing else has to survive a restart (SEAT-055).
+    if ($Want) {
+      $r = Invoke-Select $loop @{ Now = '2026-12-28T00:00:01Z' }
+      $r.Json.seat | Should -Match '^codex-'
+      "$($r.Json.run) $($r.Json.continues) $($r.Json.restore)" | Should -BeExactly '2 1 1'
+    }
+  }
+
   It 'refuses the second Codex seat when <Label> (SEAT-015)' -ForEach @(
     @{ Label = 'the ledger lacks the entry'; Term = 'DEMO-D09'; Decider = 'Operator' }
     @{ Label = 'the entry is one of the kit''s own'; Term = 'GAL-D01'; Decider = 'Operator' }
@@ -335,6 +393,80 @@ Describe 'Seat choice (SEAT-023, SEAT-024, SEAT-105)' {
 
   It 'passes over a profile whose CLI is not at its pin (SEAT-033)' {
     (Invoke-Select (New-Idle) @{ PassOver = @('codex') }).Json.seat | Should -BeExactly 'gemini-a'
+  }
+}
+
+Describe 'The wake-up time (SEAT-053, SEAT-055)' {
+
+  It 'says <Want> for <Label>' -ForEach @(
+    @{ Label = 'a time that has passed'; At = '2026-12-25T05:59:59Z'; Want = 'due' }
+    @{ Label = 'this very second'; At = '2026-12-25T06:00:00Z'; Want = 'due' }
+    @{ Label = 'a time still to come'; At = '2026-12-25T06:00:01Z'; Want = 'later' }
+    @{ Label = 'no time'; At = $null; Want = 'none' }
+    @{ Label = 'words'; At = 'soon'; Want = 'unreadable' }
+    @{ Label = 'an impossible date'; At = '2026-13-45T06:00:00Z'; Want = 'unreadable' }
+    @{ Label = 'a number'; At = 1798178400; Want = 'unreadable' }
+    @{ Label = 'an empty text'; At = ''; Want = 'unreadable' }
+  ) {
+    $loop = New-Loop @{ wake_at = $At }
+    $r = Invoke-Tool 'seats.ps1' $loop @{ Wake = $true; Cursor = $loop.Cursor; Now = $now }
+    $r.Exit | Should -Be 0 -Because $r.Said
+    $r.Json.wake | Should -BeExactly $Want
+    Get-Calls $loop | Should -BeNullOrEmpty -Because 'the check starts no container'
+  }
+
+  It 'says none for a cursor from before the field, and fails for one it cannot read' {
+    $loop = New-Loop
+    $c = [System.IO.File]::ReadAllText($loop.Cursor) | ConvertFrom-Json -AsHashtable
+    $c.Remove('wake_at')
+    [System.IO.File]::WriteAllText($loop.Cursor, (ConvertTo-Json -InputObject $c -Depth 10))
+    (Invoke-Tool 'seats.ps1' $loop @{ Wake = $true; Cursor = $loop.Cursor; Now = $now }).Json.wake | Should -BeExactly 'none'
+    [System.IO.File]::WriteAllText($loop.Cursor, '{ "wake_at": ')
+    (Invoke-Tool 'seats.ps1' $loop @{ Wake = $true; Cursor = $loop.Cursor; Now = $now }).Exit | Should -Be 90
+  }
+
+  It 'is read by the gatekeeper after job_id and before the queue may skip' {
+    $g = [System.IO.File]::ReadAllText((Join-Path $root 'prompts/gatekeeper.prompt.md'))
+    $job = $g.IndexOf('`job_id` is not null  ->  FIRE')
+    $wake = $g.IndexOf('wake_at has passed or cannot be read')
+    $queue = $g.IndexOf('NOTHING IS DISPATCHABLE  ->  DO NOT FIRE')
+    $job | Should -BeGreaterThan 0
+    $wake | Should -BeGreaterThan $job
+    $queue | Should -BeGreaterThan $wake
+  }
+}
+
+Describe 'Failover in the protocol (SEAT-046, SEAT-050)' {
+
+  BeforeAll {
+    $tick = [System.IO.File]::ReadAllText((Join-Path $root 'protocol/pm-tick.md')).Replace("`r`n", "`n")
+    $step = [regex]::Match($tick, '(?ms)^3h\. .*?(?=^---$)').Value
+  }
+
+  It 'saves the work, then writes the cursor, then asks about a hold, then takes the next seat' {
+    $at = 0
+    foreach ($w in '-Checkpoint', 'state: seat-wait', '`merge_hold` is active', '`transient`', 'go to 8a, in this same tick') {
+      $next = $step.IndexOf($w, $at)
+      $next | Should -BeGreaterThan $at -Because $w
+      $at = $next
+    }
+    $step | Should -Match '`attempt` does\s+not change'
+  }
+
+  It 'delays the hand-over under a hold, at 8a and again at the last re-read' {
+    [regex]::Match($tick, '(?ms)^8a\. .*?(?=^8a'')').Value | Should -Match 'While\s+`merge_hold` is active, go to step 9'
+    [regex]::Match($tick, '(?ms)^8e\. .*?(?=^8f)').Value | Should -Match 'aborts also when\s+`merge_hold` is active'
+  }
+
+  It 'accepts a waiting cursor with its packet, and one without' {
+    foreach ($edit in @{}, @{ current_packet = $null; current_seat = $null; runs = @(); wake_at = $null }) {
+      $loop = New-Waiting @('quota') $true
+      $c = [System.IO.File]::ReadAllText($loop.Cursor) | ConvertFrom-Json -AsHashtable
+      foreach ($k in $edit.Keys) { $c[$k] = $edit[$k] }
+      Test-Json -Json (ConvertTo-Json -InputObject $c -Depth 10) -SchemaFile $cursorSchema | Should -BeTrue
+      $c.state = 'seat-waiting'
+      Test-Json -Json (ConvertTo-Json -InputObject $c -Depth 10) -SchemaFile $cursorSchema -ErrorAction SilentlyContinue | Should -BeFalse
+    }
   }
 }
 
@@ -376,6 +508,30 @@ Describe 'The probe (SEAT-052, SEAT-103)' {
     Test-SeatStatus $r.Json.seat_status $Id | Should -BeTrue
   }
 
+  It 'asked before the reset, <Label>: <Want> until <Until> (SEAT-054)' -ForEach @(
+    @{ Label = 'a seat that is allowed again'; Id = 'codex-a'; Edit = @{}; Want = 'ready'; Until = $null }
+    @{ Label = 'a seat that is still refused'; Id = 'codex-a'; Edit = @{ allowed = $false }; Want = 'cooling'; Until = '2026-12-28T00:00:00Z' }
+    @{ Label = 'a seat that gives no answer'; Id = 'codex-a'; Edit = @{ answered = $false; allowed = $null; windows = @(); login = 'unknown' }; Want = 'cooling'; Until = '2026-12-28T00:00:00Z' }
+    @{ Label = 'a seat that would now spend credits (SEAT-016)'; Id = 'codex-a'; Edit = @{ windows = @(@{ name = 'weekly'; used_percent = 100; resets_at = '2026-12-29T00:00:00Z' }) }; Want = 'cooling'; Until = '2026-12-29T00:00:00Z' }
+    @{ Label = 'a Gemini seat whose reset moved closer'; Id = 'gemini-a'; Edit = @{ windows = @(@{ name = '5h'; used_percent = 100; resets_at = '2026-12-25T09:00:00Z' }) }; Want = 'cooling'; Until = '2026-12-25T09:00:00Z' }
+  ) {
+    $version = if ($Id -ceq 'gemini-a') { '1.6.4' } else { '0.180.0' }
+    $r = Invoke-Probe $Id (New-Reading $Edit $version) (New-Cooling '2026-12-28T00:00:00Z')
+    $r.Exit | Should -Be 0 -Because $r.Said
+    $r.Json.seat_status.status | Should -BeExactly $Want
+    $r.Json.dispatch | Should -Be ($Want -ceq 'ready')
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -Be $Until
+    Test-SeatStatus $r.Json.seat_status $Id | Should -BeTrue
+  }
+
+  It 'leaves a seat alone for the whole of its one-hour wait' {
+    $wait = New-Cooling '2026-12-25T06:30:00Z'
+    $wait.cooldown_source = 'retry'
+    $r = Invoke-Probe 'codex-a' (New-Reading) $wait
+    "$($r.Json.result) $($r.Json.dispatch) $($r.Json.seat_status.status)" | Should -BeExactly 'waiting False cooling'
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -BeExactly '2026-12-25T06:30:00Z'
+  }
+
   It 'does not dispatch a CLI that is not at its pin, and does not blame the seat (SEAT-033)' {
     $r = Invoke-Probe 'codex-a' (New-Reading @{} '0.181.0')
     $r.Json.result | Should -BeExactly 'version'
@@ -413,7 +569,7 @@ Describe 'The job record (SEAT-030)' {
     [System.IO.File]::ReadAllText((Join-Path $jobs 'stdout.log')) | Should -BeExactly "first line`nlast line`n"
     [System.IO.File]::ReadAllText((Join-Path $jobs 'stderr.log')) | Should -Match 'a fault line'
     $job = [System.IO.File]::ReadAllText((Join-Path $jobs 'job.json')) | ConvertFrom-Json
-    "$($job.packet) $($job.run) $($job.seat) $($job.dispatch_tip)" | Should -BeExactly "PKT-001 2 codex-a $tip"
+    "$($job.packet) $($job.run) $($job.seat) $($job.setting) $($job.dispatch_tip)" | Should -BeExactly "PKT-001 2 codex-a normal $tip"
     ([System.IO.File]::ReadAllText((Join-Path $jobs 'result.json')) | ConvertFrom-Json).exit_code | Should -Be 3
     $again = Invoke-Tool 'seat-dispatch.ps1' $loop $p
     $again.Exit | Should -Be 90
@@ -488,6 +644,103 @@ Describe 'Checkpoints (SEAT-040, SEAT-042)' {
     & git -C $repo push -q $remote refs/heads/main:refs/heads/main 2>$null
     @(& git ls-remote $remote | ForEach-Object { ($_ -split "`t")[1] } | Where-Object { $_ -cne 'HEAD' }) -join '|' | Should -BeExactly 'refs/heads/main'
     # Return bundles the packet branch by name and nothing else.
-    $text | Should -Match ([regex]::Escape("'bundle', 'create', '-', ""^`$DispatchTip"", ""refs/heads/`$Branch"")"))
+    $text | Should -Match ([regex]::Escape("Export-Bundle `$workVolume `$path @(""^`$DispatchTip"", ""refs/heads/`$Branch"")"))
+  }
+}
+
+Describe 'Taking up a packet again (SEAT-041, SEAT-047)' {
+
+  BeforeAll {
+    $text = [System.IO.File]::ReadAllText((Join-Path $root 'scripts/seat-container.template.ps1')).Replace("`r`n", "`n")
+    $sh = @{}
+    foreach ($n in 'Clone', 'Checkpoint') {
+      $body = [regex]::Match($text, "(?s)\`$${n}Script = @'\n(.*?)\n'@").Groups[1].Value
+      $body | Should -Not -BeNullOrEmpty
+      [System.IO.File]::WriteAllText((Join-Path $TestDrive "again-$n.sh"), $body + "`n")
+      $sh[$n] = (Join-Path $TestDrive "again-$n.sh").Replace('\', '/')
+    }
+    $ref = 'refs/gal/checkpoint/PKT-001/1'
+    function Invoke-Sh([string] $Name, [string] $At, [string[]] $Rest) {
+      $out = @(& git -C $At -c core.autocrlf=false -c "alias.job=!sh '$($sh[$Name])'" job @Rest 2>$null)
+      return [pscustomobject]@{ Exit = $LASTEXITCODE; Out = $out }
+    }
+    function Get-Files([string] $Repo) {
+      return @(Get-ChildItem -LiteralPath $Repo -Recurse -File | Sort-Object -Property FullName | ForEach-Object { "$([System.IO.Path]::GetRelativePath($Repo, $_.FullName).Replace('\', '/')) $((Get-FileHash $_.FullName).Hash)" }) -join "`n"
+    }
+    # A source repository, a first volume with unfinished work, and its bundle.
+    function New-Packet {
+      $base = Join-Path $TestDrive ('p-' + [guid]::NewGuid().ToString('N'))
+      $src = Join-Path $base 'src'
+      $null = New-Item -ItemType Directory -Path $src, (Join-Path $base 'one'), (Join-Path $base 'two')
+      & git -C $src init -q -b main 2>$null
+      & git -C $src config core.autocrlf false
+      foreach ($f in 'modified', 'deleted', 'same') { [System.IO.File]::WriteAllText((Join-Path $src $f), "old $f`n") }
+      & git -C $src add -A 2>$null
+      & git -C $src -c user.name=Kit -c user.email=kit-test@example.invalid commit -q -m init 2>$null
+      & git -C $src branch agent/PKT-001
+      $p = [pscustomobject]@{ Src = $src.Replace('\', '/'); One = (Join-Path $base 'one').Replace('\', '/'); Two = (Join-Path $base 'two').Replace('\', '/'); Bundle = (Join-Path $base 'one.bundle').Replace('\', '/'); Tip = (& git -C $src rev-parse main) }
+      (Invoke-Sh 'Clone' $src @($p.Src, $p.One, 'agent/PKT-001', $p.Tip, '', '', '')).Out[-1] | Should -BeExactly 'cloned'
+      [System.IO.File]::WriteAllText((Join-Path $p.One 'modified'), "new modified`n")
+      $null = New-Item -ItemType Directory -Path (Join-Path $p.One 'sub')
+      [System.IO.File]::WriteAllText((Join-Path $p.One 'sub/untracked file'), "new`n")
+      Remove-Item -LiteralPath (Join-Path $p.One 'deleted')
+      return $p
+    }
+  }
+
+  It 'finds the unfinished files in place while the volume is there' {
+    $p = New-Packet
+    $files = Get-Files $p.One
+    (Invoke-Sh 'Checkpoint' $p.One @($p.One, 'agent/PKT-001', $ref)).Exit | Should -Be 0
+    $r = Invoke-Sh 'Clone' $p.Src @($p.Src, $p.One, 'agent/PKT-001', $p.Tip, '', $ref, 'no-such-bundle')
+    "$($r.Exit) $($r.Out -join ' ')" | Should -BeExactly '0 existing'
+    Get-Files $p.One | Should -BeExactly $files
+  }
+
+  It 'lays the same files out again from the branch and the checkpoint when the volume is gone' {
+    $p = New-Packet
+    (Invoke-Sh 'Checkpoint' $p.One @($p.One, 'agent/PKT-001', $ref)).Exit | Should -Be 0
+    & git -C $p.One bundle create -q $p.Bundle "^$ref^" $ref 2>$null
+    $r = Invoke-Sh 'Clone' $p.Src @($p.Src, $p.Two, 'agent/PKT-001', $p.Tip, '', $ref, $p.Bundle)
+    "$($r.Exit) $($r.Out[-1])" | Should -BeExactly '0 restored'
+    Get-Files $p.Two | Should -BeExactly (Get-Files $p.One)
+    # Unfinished again, and not committed: the branch is where it was.
+    & git -C $p.Two rev-parse HEAD | Should -BeExactly $p.Tip
+    @(& git -C $p.Two status --porcelain) -join '|' | Should -BeExactly ' D deleted| M modified|?? sub/'
+    @(& git -C $p.Two for-each-ref --format='%(refname)' refs/gal) -join '|' | Should -BeExactly $ref
+    (Invoke-Sh 'Clone' $p.Src @($p.Src, $p.Two, 'agent/PKT-001', $p.Tip, '', $ref, $p.Bundle)).Out[-1] | Should -BeExactly 'existing'
+  }
+
+  It 'finishes a restore that was interrupted' {
+    $p = New-Packet
+    (Invoke-Sh 'Checkpoint' $p.One @($p.One, 'agent/PKT-001', $ref)).Exit | Should -Be 0
+    & git -C $p.One bundle create -q $p.Bundle "^$ref^" $ref 2>$null
+    (Invoke-Sh 'Clone' $p.Src @($p.Src, $p.Two, 'agent/PKT-001', $p.Tip, '', '', '')).Out[-1] | Should -BeExactly 'cloned'
+    [System.IO.File]::WriteAllText((Join-Path $p.Two 'modified'), "torn`n")
+    (Invoke-Sh 'Clone' $p.Src @($p.Src, $p.Two, 'agent/PKT-001', $p.Tip, '', $ref, $p.Bundle)).Out[-1] | Should -BeExactly 'restored'
+    Get-Files $p.Two | Should -BeExactly (Get-Files $p.One)
+  }
+
+  It 'says so when both the volume and the bundle are gone (negative control)' {
+    $p = New-Packet
+    (Invoke-Sh 'Clone' $p.Src @($p.Src, $p.Two, 'agent/PKT-001', $p.Tip, '', $ref, 'no-such-bundle')).Exit | Should -Be 4
+  }
+
+  It 'removes a stale index.lock, that one file, and reports it (SEAT-047)' {
+    $p = New-Packet
+    foreach ($f in 'index.lock', 'other.lock') { [System.IO.File]::WriteAllText((Join-Path $p.One ".git/$f"), '') }
+    $r = Invoke-Sh 'Clone' $p.Src @($p.Src, $p.One, 'agent/PKT-001', $p.Tip, '', '', '')
+    $r.Out -join ' ' | Should -BeExactly 'unlocked existing'
+    Test-Path -LiteralPath (Join-Path $p.One '.git/index.lock') | Should -BeFalse
+    Test-Path -LiteralPath (Join-Path $p.One '.git/other.lock') | Should -BeTrue
+    # Never while a job may still hold it.
+    $text | Should -Match "(?s)if \(\`$VolumeKind -ceq 'work'\) \{\s+Assert-Free \`$Volume.*?'volume', 'create'"
+  }
+
+  It 'gives a gate the integration branch beside the packet branch (SEAT-096)' {
+    $p = New-Packet
+    (Invoke-Sh 'Clone' $p.Src @($p.Src, $p.Two, 'agent/PKT-001', $p.Tip, 'main', '', '')).Out[-1] | Should -BeExactly 'cloned'
+    @(& git -C $p.Two for-each-ref --format='%(refname)' refs/heads) -join '|' | Should -BeExactly 'refs/heads/agent/PKT-001|refs/heads/main'
+    $text | Should -Match "if \(\`$VolumeKind -ceq 'gate'\) \{ \`$MainBranch \}"
   }
 }

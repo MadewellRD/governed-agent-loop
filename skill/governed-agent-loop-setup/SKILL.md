@@ -106,7 +106,8 @@ portable. For each, the token names you will resolve are listed.
 7. **Exclusive resources** (`{{SP:7:EXCLUSIVE_RESOURCES}}`). What does the
    gate need exactly one of (a database, a port, a container daemon)? Each one
    becomes a fail-closed precondition in SWAP 7 and a reason the tick runs one
-   packet at a time.
+   packet at a time. The gate's container has no network, so each one must also be
+   able to start inside the seat image (GAL-D53).
 8. **Decision ledger** (`{{SP:8:LEDGER_PATH}}`, `{{SP:8:DEC_QUEUE_PATH}}`).
    Defaults `docs/DECISIONS.md` and `<loop home>/DEC-PENDING.md`.
 
@@ -158,7 +159,7 @@ with the swap-point tokens you resolved in step 1:
 | `scripts/status-snapshot.template.ps1` | `scripts/status-snapshot.ps1` |
 | `scripts/status-validate.template.ps1` | `scripts/status-validate.ps1` |
 | `scripts/prompt-pin.template.ps1` | `scripts/prompt-pin.ps1` |
-| `scripts/seat-container.template.ps1` | `scripts/seat-container.ps1` |
+| `scripts/seat-container.template.ps1` | `scripts/seat-container.ps1`, SWAP 1 and SWAP 3 defaults set to the step 1 values |
 | `scripts/seat-dispatch.template.ps1` | `scripts/seat-dispatch.ps1`, SWAP 1 and SWAP 2 defaults set to the step 1 values |
 | `scripts/seats.template.ps1` | `scripts/seats.ps1`, SWAP 1, SWAP 3 and SWAP 8 defaults set to the step 1 values |
 | `container/Dockerfile` | `{{SP:1:LOOP_HOME}}/container/Dockerfile` |

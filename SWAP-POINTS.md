@@ -245,6 +245,10 @@ two concurrent gate runs interleave fixtures and both greens become untrustworth
 One in flight at a time is the cheap answer. Per-run database isolation is the
 expensive answer and the only one that buys you real concurrency.
 
+The supervisor's gate runs in a container with no network (GAL-D53), so it cannot
+reach a server on the host. A database the gate needs must start inside the
+container, from the seat image, which also gives every run its own.
+
 Inventory this before you consider parallelism: databases, ports, container names,
 build caches, target directories, lockfiles.
 

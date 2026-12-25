@@ -41,6 +41,8 @@ args:
      -PreviousAttempt <none or rejected>"
 ```
 
+A run that carries on after a seat ran out adds `-ContinuesRun <run it continues>`.
+
 `seat-dispatch.ps1` builds the agent's command from the packet, the seat and the
 profile, and runs it through `seat-container.ps1` (GAL-D53). The supervisor never
 writes an agent's arguments itself. `-Action Plan` prints the same plan without
@@ -59,8 +61,8 @@ value.
 
 **The setting.** A packet runs at the hard setting when its **Setting** line says
 `hard`, or when its previous reviewed attempt was rejected. A run that continues
-another run's packet after a seat ran out keeps that run's setting:
-pass it as `-ContinuesSetting`.
+another one keeps that run's setting, which `-ContinuesRun` reads from the earlier
+run's own record.
 
 **Streaming output.** Every profile streams its events, so a killed agent leaves a
 partial trail. Buffered output writes nothing until exit and left two zero-byte
@@ -84,7 +86,8 @@ message; never retry it by another route. 91 means the container engine failed.
 ## The prompt
 
 One string. `seat-dispatch.ps1` takes the quoted text below as it stands on
-`{{SP:1:MAIN}}` and fills in the packet id.
+`{{SP:1:MAIN}}` and fills in the packet id. For a run that continues another, it adds
+the quoted text of the next section.
 
 > You are a coding agent for {{PROJECT_NAME}}. Read
 > `{{SP:1:LOOP_HOME}}/packets/PKT-{{NNN}}.md` in this working directory and
@@ -110,6 +113,24 @@ One string. `seat-dispatch.ps1` takes the quoted text below as it stands on
 > `{{SP:3:RECEIPTS_DIR}}` and nowhere else. Your final message
 > is a report: what you did, what you did not do and why, every deviation from
 > the packet with its reason, and the receipt id.
+
+---
+
+## The continuation
+
+Added to the prompt when a seat or its vendor stopped the last run (GAL-D49). It is
+the same for every profile and leans on no vendor's own session resume, because the
+next seat may be another vendor's.
+
+> This packet is already under way. The last run stopped on an account limit or a
+> vendor fault. Its work was not rejected, and nothing in it is known to be wrong.
+> The folder is as that run left it, with its commits on the branch and its
+> unfinished files in place.
+>
+> Before you change anything, read in this order: the packet, the branch log with
+> `git log`, then the unfinished work with `git status` and `git diff`. Then finish
+> the packet from there. Do not redo work that is committed, and do not throw away
+> unfinished work without a reason you can name in the receipt.
 
 ---
 

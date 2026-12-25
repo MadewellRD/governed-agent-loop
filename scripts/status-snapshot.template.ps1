@@ -185,7 +185,7 @@ foreach ($pkt in @($byPacket.Keys)) {
     if ($e.r.closes_unit -eq $true) { $ev.closed = $true }
 }
 $liveUnit = $null
-if ($cursor.state -in @('dispatched', 'indeterminate', 'hold-pending') -and $cursor.current_unit) { $liveUnit = [string]$cursor.current_unit }
+if ($cursor.state -in @('dispatched', 'indeterminate', 'hold-pending', 'seat-wait') -and $cursor.current_unit) { $liveUnit = [string]$cursor.current_unit }
 $planUnitIds = @{}
 foreach ($u in @($plan.units)) {
     if ($null -eq $u) { continue }

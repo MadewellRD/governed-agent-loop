@@ -9,7 +9,7 @@ decorative (GAL-D35).
 **Notifications:** off. It fires the supervisor or says one quiet line.
 
 The cheap hourly check that decides whether the supervisor needs to run at all.
-See GAL-D31, GAL-D34 and METHOD section 15.
+See GAL-D31, GAL-D34, GAL-D50 and METHOD section 15.
 
 Resolve every `{{...}}` placeholder before installing, as for the other prompts.
 `{{TICK_TASK_ID}}` is the supervisor task's scheduler id and exists only once that
@@ -57,6 +57,13 @@ DO EXACTLY THIS.
 
 3. Otherwise decide from the cursor, in this order:
    - `job_id` is not null  ->  FIRE. Work is in flight and needs harvesting.
+   - the timer. When the cursor has a `wake_at` that is not null, run
+     `pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Wake"` in
+     {{SP:1:REPO_ROOT}} through the same substrate, and read its `wake`. Do not
+     compare the times yourself. If wake_at has passed or cannot be read, which the
+     script prints as `due` or `unreadable`, or if the script fails  ->  FIRE. A
+     coding seat may be back (GAL-D50). On `later` or `none`, go on to the next
+     check.
    - the `queued` field opens with the supervisor's explicit, unambiguous
      determination that NOTHING IS DISPATCHABLE  ->  DO NOT FIRE. End with one
      quiet line naming which determination you read. This covers both shapes,

@@ -247,6 +247,12 @@ error code and usage windows, never from the words of a message (GAL-D48). The s
 then rests until its reset, and a job that failed for any other reason leaves the
 seat alone.
 
+The packet does not start over. Its unfinished files are saved as a local checkpoint,
+and the next seat carries on in the same work volume, even when it belongs to another
+vendor (GAL-D49). When no seat is left, the loop writes the earliest reset time into
+the cursor and stops. The hourly gatekeeper reads that time and wakes the supervisor,
+which asks the seat before it trusts the clock (GAL-D50).
+
 ### 7.2 Why the agent's receipt is a claim
 
 The agent runs its gate, gets green, writes a receipt, and then commits the receipt
