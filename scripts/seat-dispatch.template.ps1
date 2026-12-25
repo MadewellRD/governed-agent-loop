@@ -166,6 +166,15 @@ function Get-Setting([string] $Text) {
     return $marked
 }
 
+# The plan unit the packet serves, for the gate the agent runs (GAL-D44).
+function Get-Unit([string] $Text) {
+    $unit = Get-PacketLine $Text 'Plan unit'
+    $closes = Get-PacketLine $Text 'Closes unit'
+    if ($unit -ceq 'none' -and $closes -ceq 'none') { return [pscustomobject]@{ Id = ''; Closes = '' } }
+    if ($unit -cnotmatch '^[A-Z][A-Za-z0-9-]*$' -or $closes -cnotin 'yes', 'no') { Stop-Dispatch "packet $Packet has Plan unit '$unit' and Closes unit '$closes'; they must be a unit id with yes or no, or none and none (GAL-D44)" }
+    return [pscustomobject]@{ Id = $unit; Closes = $(if ($closes -ceq 'yes') { 'true' } else { 'false' }) }
+}
+
 $WordsPattern = '^[A-Za-z0-9._/:=@+-]+( [A-Za-z0-9._/:=@+-]+)*$'
 function Get-Grant([string] $Text, $Profiles) {
     $line = Get-PacketLine $Text 'Grant'
@@ -265,6 +274,7 @@ function New-Plan {
     $definition = $pool.Profiles.profiles.($config.profile)
     $text = Get-Committed $DispatchTip "$LoopHome/packets/$Packet.md"
     $setting = Get-Setting $text
+    $unit = Get-Unit $text
     $model = $config.model.$setting
     $grant = Get-Grant $text $pool.Profiles
     $files = Get-SeatFile $definition $grant @($pool.Profiles.deny) $config.credits
@@ -279,6 +289,8 @@ function New-Plan {
     return [ordered]@{
         schema          = 'gal-dispatch-plan-v1'
         packet          = $Packet
+        unit            = $unit.Id
+        unit_closes     = $unit.Closes
         seat            = $config.id
         profile         = $config.profile
         image           = $pool.Image
@@ -330,7 +342,7 @@ $ErrorActionPreference = 'Continue'
 $streams = @{}
 foreach ($name in 'stdout', 'stderr') { $streams[$name] = [System.IO.StreamWriter]::new((Join-Path $jobDir "$name.log"), $false, [Text.UTF8Encoding]::new($false)); $streams[$name].AutoFlush = $true; $streams[$name].NewLine = "`n" }
 # Each line is kept as it comes, so a job that is killed still leaves its trail.
-& $runner -Action Run -Image $plan.image -Project $Project -Packet $Packet -Seat $plan.seat -SeatProfile $plan.profile -Command $plan.command `
+& $runner -Action Run -Image $plan.image -Project $Project -Packet $Packet -Seat $plan.seat -SeatProfile $plan.profile -Unit $plan.unit -UnitCloses $plan.unit_closes -Command $plan.command `
     -TimeoutSeconds $plan.timeout_seconds -Memory $Memory -Pids $Pids -Cpus $Cpus -ContainerDir $ContainerDir 2>&1 | ForEach-Object {
     if ($_ -is [System.Management.Automation.ErrorRecord]) { $streams.stderr.WriteLine("$_"); [Console]::Error.WriteLine("$_") }
     else { $streams.stdout.WriteLine("$_"); [Console]::Out.WriteLine("$_") }

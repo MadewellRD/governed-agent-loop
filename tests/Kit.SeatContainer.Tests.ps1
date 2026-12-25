@@ -85,8 +85,31 @@ Describe 'Seat container arguments (GAL-D53)' {
       '--workdir /work --env HOME=/seat --env CODEX_HOME=/seat --env GIT_AUTHOR_NAME=GAL agent (codex-a) --env GIT_COMMITTER_NAME=GAL agent (codex-a) ' +
       '--env GIT_AUTHOR_EMAIL=agent@gal.invalid --env GIT_COMMITTER_EMAIL=agent@gal.invalid ' +
       '--env HTTPS_PROXY=http://galproxy:3128 --env https_proxy=http://galproxy:3128 --env HTTP_PROXY=http://galproxy:3128 --env http_proxy=http://galproxy:3128 ' +
-      '--env NO_PROXY=127.0.0.1,localhost --env no_proxy=127.0.0.1,localhost')
+      '--env NO_PROXY=127.0.0.1,localhost --env no_proxy=127.0.0.1,localhost --env GAL_ROLE=agent --env GAL_PACKET=PKT-001')
     $agent[($i + 1)..($agent.Count - 1)] -join '|' | Should -BeExactly 'timeout|--kill-after=30|14400|tool|an argument'
+  }
+
+  It 'tells the gate an agent runs its plan unit, and never this host''s own role (GAL-D44)' {
+    $ask = @{ Action = 'Args'; Kind = 'agent'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Command = @('tool'); Unit = 'PILOT-2'; UnitCloses = 'true' }
+    $env:GAL_ROLE = 'supervisor'; $env:GAL_AGENT_RUNS = '[]'; $env:GAL_UNIT = 'OTHER-1'
+    try {
+      $with = Invoke-Driver $ask
+      $probe = [string[]](Get-DriverArg 'probe')
+    } finally { Remove-Item Env:GAL_ROLE, Env:GAL_AGENT_RUNS, Env:GAL_UNIT }
+    $with.Exit | Should -Be 0 -Because $with.Out
+    @($with.Out | ConvertFrom-Json | Where-Object { $_ -clike 'GAL_*' }) -join ' ' | Should -BeExactly 'GAL_ROLE=agent GAL_PACKET=PKT-001 GAL_UNIT=PILOT-2 GAL_UNIT_CLOSES=true'
+    @($probe | Where-Object { $_ -clike 'GAL_*' }).Count | Should -Be 0 -Because 'a probe runs no gate'
+  }
+
+  It 'refuses the plan unit <Unit> with closes <Closes> (GAL-D44, negative control)' -ForEach @(
+    @{ Unit = 'PILOT-2'; Closes = '' }
+    @{ Unit = ''; Closes = 'true' }
+    @{ Unit = 'A=B'; Closes = 'true' }
+    @{ Unit = 'PILOT-2'; Closes = 'yes' }
+  ) {
+    $r = Invoke-Driver @{ Action = 'Args'; Kind = 'agent'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Command = @('tool'); Unit = $Unit; UnitCloses = $Closes }
+    $r.Exit | Should -Be 90 -Because $r.Out
+    $r.Out | Should -Match 'GAL-D44'
   }
 
   It 'names every container on a seat home after the seat, so one runs at a time (SEAT-013)' {

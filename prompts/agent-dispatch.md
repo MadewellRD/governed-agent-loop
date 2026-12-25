@@ -145,7 +145,9 @@ same thing on every seat.
 
 - Git is granted by verb, never as a whole program.
 - `pwsh` is granted only as the exact gate command, unless the packet's line names
-  it.
+  it. The gate must know who runs it, for which packet and which plan unit. The
+  dispatch sets `GAL_ROLE=agent`, `GAL_PACKET`, `GAL_UNIT` and `GAL_UNIT_CLOSES` in
+  the container from the packet, so a packet never writes them before the command.
 - A grant is a command prefix: `cargo` covers every `cargo` command, and
   `npm run lint` covers only that script.
 

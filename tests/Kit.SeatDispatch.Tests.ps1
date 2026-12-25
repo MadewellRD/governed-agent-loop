@@ -68,7 +68,7 @@ BeforeAll {
   $goodPool = ([System.IO.File]::ReadAllText($seatsSchema) | ConvertFrom-Json).examples[0] | ConvertTo-Json -Depth 8
 
   # A target repository with the loop files on main and one packet branch.
-  function New-Target([string] $Pool = $goodPool, [string] $Setting = 'normal', [string] $Grant = '`cargo`, `gitleaks`', [string] $Profiles = $profilesText) {
+  function New-Target([string] $Pool = $goodPool, [string] $Setting = 'normal', [string] $Grant = '`cargo`, `gitleaks`', [string] $Profiles = $profilesText, [string] $Unit = 'none', [string] $Closes = 'none') {
     $repo = Join-Path $TestDrive ('t-' + [guid]::NewGuid().ToString('N'))
     $dispatch = [System.IO.File]::ReadAllText((Join-Path $root 'prompts/agent-dispatch.md'))
     $o = '{' + '{'; $c = '}' + '}'
@@ -79,7 +79,7 @@ BeforeAll {
       'ops/pm/agent-dispatch.md'                   = $dispatch
       'ops/pm/schema/seats.schema.json'            = [System.IO.File]::ReadAllText($seatsSchema)
       'ops/pm/schema/agent-profiles.schema.json'   = [System.IO.File]::ReadAllText($profilesSchema)
-      'ops/pm/packets/PKT-001.md'                  = "# PKT-001: demo`n`n**Setting:** $Setting`n**Grant:** $Grant`n"
+      'ops/pm/packets/PKT-001.md'                  = "# PKT-001: demo`n`n**Plan unit:** $Unit`n**Closes unit:** $Closes`n**Setting:** $Setting`n**Grant:** $Grant`n"
     }
     foreach ($f in $files.Keys) {
       $path = Join-Path $repo $f
@@ -276,6 +276,34 @@ Describe 'The dispatch plan' {
     $r = Invoke-Dispatch (New-Target -Grant $Line) @{ Seat = 'codex-a' }
     $r.Exit | Should -Be 90 -Because $r.Out
     $r.Out | Should -Match ([regex]::Escape($Says))
+  }
+
+  It 'reads the plan unit <Unit> that <Closes> closes, for the gate the agent runs (GAL-D44)' -ForEach @(
+    @{ Unit = 'none'; Closes = 'none'; Id = ''; Flag = '' }
+    @{ Unit = 'PILOT-2'; Closes = 'yes'; Id = 'PILOT-2'; Flag = 'true' }
+    @{ Unit = 'PILOT-2'; Closes = 'no'; Id = 'PILOT-2'; Flag = 'false' }
+  ) {
+    $r = Invoke-Dispatch (New-Target -Unit $Unit -Closes $Closes) @{ Seat = 'codex-a' }
+    $r.Exit | Should -Be 0 -Because $r.Out
+    $p = $r.Out | ConvertFrom-Json
+    $p.unit | Should -BeExactly $Id
+    $p.unit_closes | Should -BeExactly $Flag
+  }
+
+  It 'refuses a packet whose plan unit is <Unit> and closes unit is <Closes> (GAL-D44, negative control)' -ForEach @(
+    @{ Unit = 'PILOT-2'; Closes = 'none' }
+    @{ Unit = 'none'; Closes = 'yes' }
+    @{ Unit = 'pilot-2'; Closes = 'yes' }
+    @{ Unit = 'PILOT 2'; Closes = 'yes' }
+    @{ Unit = 'PILOT-2'; Closes = 'maybe' }
+  ) {
+    $r = Invoke-Dispatch (New-Target -Unit $Unit -Closes $Closes) @{ Seat = 'codex-a' }
+    $r.Exit | Should -Be 90 -Because $r.Out
+    $r.Out | Should -Match 'GAL-D44'
+  }
+
+  It 'hands the plan unit to the container it starts' {
+    [System.IO.File]::ReadAllText($script) | Should -Match '& \$runner -Action Run [^\r\n]* -Unit \$plan\.unit -UnitCloses \$plan\.unit_closes '
   }
 
   It 'refuses a packet with no valid setting' {
