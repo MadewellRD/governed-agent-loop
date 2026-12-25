@@ -124,6 +124,9 @@
         "stale_minutes",
         "lock_held",
         "empty_tick_streak",
+        "current_seat",
+        "wake_at",
+        "seats",
         "inbox",
         "queued"
       ],
@@ -144,6 +147,22 @@
         "stale_minutes": {
           "type": "integer",
           "minimum": 1
+        },
+        "current_seat": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wake_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "seats": {
+          "type": "array",
+          "description": "Every seat of the pool in rotation order, then any seat only the cursor names. Empty when no pool is configured.",
+          "items": {
+            "$ref": "#/$defs/seat"
+          }
         }
       }
     },
@@ -503,5 +522,149 @@
       "maxLength": 900
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "timestamp": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "seat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "in_pool",
+        "order",
+        "model",
+        "status",
+        "cooldown_until",
+        "cooldown_source",
+        "reason",
+        "usage"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(codex|gemini)-[a-z]$"
+        },
+        "in_pool": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model and effort for a normal packet."
+        },
+        "status": {
+          "enum": [
+            "ready",
+            "cooling",
+            "disabled"
+          ]
+        },
+        "cooldown_until": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "cooldown_source": {
+          "enum": [
+            "vendor",
+            "retry",
+            null
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage": {
+          "description": "What the loop last read, and when. Null when never read.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "read_at",
+            "windows"
+          ],
+          "properties": {
+            "read_at": {
+              "$ref": "#/$defs/timestamp",
+              "type": "string"
+            },
+            "windows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "used_percent",
+                  "resets_at"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "used_percent": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "resets_at": {
+                    "$ref": "#/$defs/timestamp"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "cooling"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "cooldown_until": {
+            "type": "string"
+          },
+          "cooldown_source": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "cooldown_until": {
+            "type": "null"
+          },
+          "cooldown_source": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  }
 }

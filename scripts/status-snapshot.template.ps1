@@ -12,6 +12,7 @@
   Where it reads, all from the kit manifest's target paths:
     {{SP:1:LOOP_HOME}}/plan.json            plan of record, on main
     {{SP:1:LOOP_HOME}}/loop-state.json      cursor, on the cursor branch only
+    {{SP:1:LOOP_HOME}}/seats.json           seat pool, on main; absent when no pool is configured
     {{SP:3:RECEIPTS_DIR}}         gate receipts and agent receipts, on main
     {{SP:8:LEDGER_PATH}} and {{SP:8:DEC_QUEUE_PATH}}, on main
 
@@ -20,6 +21,9 @@
   (GAL-D44): done once a merge's receipt names the unit with closes_unit true,
   in_flight once a merge names it without closing it or the cursor's
   current_unit names it while a packet is out. A cut unit stays cut.
+  Each seat of the pool is listed with the live status the cursor holds for it;
+  a seat the cursor does not name is ready (GAL-D47). Usage is what the loop last
+  read, with the time it was read: this script asks no vendor.
   The empty-tick streak comes from cursor-branch subjects under the GAL-D41
   grammar, and from nothing else in that log.
 
@@ -48,7 +52,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$GeneratorVersion = '2.0.0'
+$GeneratorVersion = '2.1.0'
 
 function Stop-Snapshot([string] $Message) { [Console]::Error.WriteLine("status-snapshot: $Message"); exit 2 }
 function G { param([string[]]$a) & git @a 2>$null }
@@ -105,6 +109,46 @@ if ($lockRef) {
     $lockHolder = $(if ($open.Count) { $open[-1].job_id } else { 'held (owner not recorded in the cursor)' })
 }
 $dispatchedAt = ParseZ $cursor.dispatched_at
+
+# ---------------- seats ----------------
+# The pool is static and on main, the status is live and on the cursor (GAL-D47).
+# A seat that left the pool keeps its row while the cursor still names it.
+$pool = @()
+$poolText = Show $MainRef '{{SP:1:LOOP_HOME}}/seats.json'
+if ($poolText) {
+    try { $pool = @(($poolText | ConvertFrom-Json).seats | Sort-Object { [int]$_.order }) } catch { Stop-Snapshot '{{SP:1:LOOP_HOME}}/seats.json is not a seat pool' }
+}
+$live = @{}
+if ($cursor.seats) { foreach ($p in $cursor.seats.PSObject.Properties) { $live[$p.Name] = $p.Value } }
+$seats = @(foreach ($id in @($pool.id) + @($live.Keys | Where-Object { $_ -cnotin @($pool.id) } | Sort-Object)) {
+    if (-not $id) { continue }
+    $config = $pool | Where-Object { $_.id -ceq $id } | Select-Object -First 1
+    $entry = $live[$id]
+    $until = $(if ($entry) { ParseZ $entry.cooldown_until } else { $null })
+    $usage = $null
+    if ($entry -and $entry.usage) {
+        $readAt = ParseZ $entry.usage.read_at
+        $usage = [ordered]@{
+            read_at = $(if ($readAt) { Z $readAt } else { $null })
+            windows = @(foreach ($w in @($entry.usage.windows)) {
+                if ($null -eq $w) { continue }
+                $resets = ParseZ $w.resets_at
+                [ordered]@{ name = $w.name; used_percent = $w.used_percent; resets_at = $(if ($resets) { Z $resets } else { $null }) }
+            })
+        }
+    }
+    [ordered]@{
+        id = $id; in_pool = [bool]$config
+        order = $(if ($config) { [int]$config.order } else { $null })
+        model = $(if ($config) { "$($config.model.normal.name) $($config.model.normal.effort)" } else { $null })
+        status = $(if ($entry) { $entry.status } else { 'ready' })
+        cooldown_until = $(if ($until) { Z $until } else { $null })
+        cooldown_source = $(if ($entry) { $entry.cooldown_source } else { $null })
+        reason = $(if ($entry) { $entry.reason } else { $null })
+        usage = $usage
+    }
+})
+$wakeAt = ParseZ $cursor.wake_at
 
 # Empty-tick streak (GAL-D41): from the tip, skip each `acquired` lock commit and
 # count `quiet` ticks; the first other class, or any subject outside the grammar, ends it.
@@ -328,6 +372,11 @@ if ($openDecisions.Count) {
 }
 if ($latestReceipt -and $latestReceipt.audit_advisory_passed -eq $false) { $risks += [ordered]@{ id = 'advisory'; level = 'low'; text = 'latest gate receipt reports an advisory audit failure' } }
 if ($unknownUnits.Count) { $risks += [ordered]@{ id = 'unit-unknown'; level = 'medium'; text = "receipts or the cursor name plan units the plan does not hold ($($unknownUnits -join ', ')); their progress is not counted" } }
+$disabledSeats = @($seats | Where-Object { $_.in_pool -and $_.status -eq 'disabled' })
+if ($disabledSeats.Count) {
+    $allDown = $disabledSeats.Count -eq $pool.Count
+    $risks += [ordered]@{ id = 'seat-disabled'; level = $(if ($allDown) { 'high' } else { 'medium' }); text = $(if ($allDown) { 'every coding seat waits for the operator' } else { "coding seats that wait for the operator: $(($disabledSeats | ForEach-Object { $_.id }) -join ', ')" }) }
+}
 $conflicts = @($plan.units | Where-Object { $_.conflict })
 if ($conflicts.Count) { $risks += [ordered]@{ id = 'plan-conflict'; level = 'low'; text = "$($conflicts.Count) plan units whose sources disagree ($(($conflicts | ForEach-Object { $_.id }) -join ', '))" } }
 
@@ -359,6 +408,9 @@ $snapshot = [ordered]@{
         stale_minutes = $StaleMinutes
         lock_held = [bool]$lockRef; lock_holder = $lockHolder
         empty_tick_streak = $streak
+        current_seat = $cursor.current_seat
+        wake_at = $(if ($wakeAt) { Z $wakeAt } else { $null })
+        seats = $seats
         inbox = @($cursor.dec_pending_inbox | ForEach-Object { $_.id })
         queued = @($cursor.queued)
         scheduler = $null   # filled by the status task from the scheduler; the script cannot reach it

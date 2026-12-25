@@ -104,6 +104,7 @@ section { margin-top: 28px; }
 .tbl td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .tbl tr:last-child td { border-bottom: 0; }
 .scroll { overflow-x: auto; }
+#seats { min-width: 640px; }
 .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; background: var(--accent-soft); color: var(--ink); white-space: nowrap; }
 .chip.ok { background: var(--ok-soft); } .chip.warn { background: var(--warn-soft); } .chip.bad { background: var(--bad-soft); } .chip.info { background: var(--info-soft); } .chip.dim { background: var(--line); color: var(--ink-2); }
 .risk { display: grid; grid-template-columns: 8px 1fr; gap: 12px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -157,6 +158,11 @@ section { margin-top: 28px; }
     <div class="panel"><h3>In flight now</h3><dl class="kv" id="inflight"></dl></div>
     <div class="panel"><h3>Loop health</h3><dl class="kv" id="loophealth"></dl></div>
   </div>
+</section>
+
+<section id="seats-sec" hidden>
+  <div class="sec-head"><h2>Coding seats</h2><span class="note" id="seats-note"></span></div>
+  <div class="panel scroll"><table class="tbl" id="seats"><thead><tr><th>Seat</th><th>Status</th><th>Available again</th><th>Last known usage</th></tr></thead><tbody></tbody></table></div>
 </section>
 
 <section id="train">
@@ -214,7 +220,8 @@ section { margin-top: 28px; }
     st.push(pill(dep.packets_since > 0 ? 'warn' : 'ok', dep.packets_since > 0 ? dep.packets_since + ' merges undeployed' : 'prod current'));
     const tickAge = L.tick_age_minutes, staleMin = L.stale_minutes;
     st.push(pill(tickAge === null || tickAge === undefined ? 'warn' : (tickAge > staleMin ? 'bad' : 'ok'), 'loop ' + (tickAge > staleMin ? 'stale' : 'alive') + (tickAge !== null && tickAge !== undefined ? ', tick ' + Math.round(tickAge) + ' min ago' : '')));
-    st.push(pill(L.state === 'dispatched' ? 'info' : 'ok', L.packet ? (L.packet + ' ' + L.state) : 'idle'));
+    if (L.state === 'seat-wait') st.push(pill('warn', (L.packet ? L.packet + ' ' : '') + 'waiting for a coding seat'));
+    else st.push(pill(L.state === 'dispatched' ? 'info' : 'ok', L.packet ? (L.packet + ' ' + L.state) : 'idle'));
     $('#states').innerHTML = st.join('');
 
     // tiles
@@ -249,7 +256,9 @@ section { margin-top: 28px; }
       inf.push(['Branch', '<span class="mono small">' + esc(L.branch) + '</span>']);
       inf.push(['Dispatched', fmtDT(L.dispatched_at) + (L.elapsed_minutes !== null && L.elapsed_minutes !== undefined ? ' (' + L.elapsed_minutes + ' min elapsed)' : '')]);
       inf.push(['Job', '<span class="mono small">' + esc(short(L.job_id, 8)) + '</span>']);
-    } else { inf.push(['Packet', 'none; the loop is idle']); }
+      if (L.current_seat) inf.push(['Seat', esc(L.current_seat)]);
+    } else { inf.push(['Packet', L.state === 'seat-wait' ? 'none; work is waiting for a coding seat' : 'none; the loop is idle']); }
+    if (L.state === 'seat-wait') inf.push(['Seats checked again', L.wake_at ? fmtDT(L.wake_at) + ' (' + when(L.wake_at) + ')' : 'no time set; see the seats below']);
     if (L.queued && L.queued.length) inf.push(['Queued next', L.queued.slice(0, 3).map(q => '<div class="small">' + esc(String(q).split('(see')[0].slice(0, 160)) + '</div>').join('')]);
     $('#inflight').innerHTML = inf.map(kv).join('');
 
@@ -263,6 +272,12 @@ section { margin-top: 28px; }
       ['Latest gate receipt', R.latest_receipt ? (R.latest_receipt.all_passed ? '<span class="chip ok">green</span>' : '<span class="chip bad">red</span>') + ' ' + fmtDT(R.latest_receipt.generated_at) + (R.latest_receipt.audit_advisory_passed === false ? ' <span class="chip warn">advisory audit failing</span>' : '') : 'none'],
     ];
     $('#loophealth').innerHTML = lh.map(kv).join('');
+
+    // seats
+    const seats = L.seats || [];
+    $('#seats-sec').hidden = !seats.length;
+    $('#seats-note').textContent = 'in rotation order; usage is what the loop last read, not a live figure';
+    $('#seats tbody').innerHTML = seats.map(s => seatRow(s, L)).join('');
 
     // merges
     const rows = (S.merges || []).slice().reverse().map(m => '<tr><td class="mono">' + esc(m.packet) + '</td><td class="mono small">' + fmtDT(m.merged_at) + '</td><td class="small">' + esc(m.summary || '') + '</td><td class="mono small">' + esc(m.agent_receipt || '') + '</td><td class="mono small">' + esc(m.pm_receipt || '') + '</td><td class="small">' + (m.turnaround_minutes !== null && m.turnaround_minutes !== undefined ? (m.turnaround_minutes >= 120 ? Math.round(m.turnaround_minutes / 60) + ' h' : m.turnaround_minutes + ' min') : '') + '</td></tr>');
@@ -298,6 +313,17 @@ section { margin-top: 28px; }
 
   function pill(cls, text) { return '<span class="pill ' + cls + '">' + esc(text) + '</span>'; }
   function tile(label, big, sub, cls) { return '<div class="tile ' + (cls || '') + '"><div class="label">' + esc(label) + '</div><div class="big">' + big + '</div><div class="sub">' + esc(sub) + '</div></div>'; }
+  function when(iso) { const m = Math.round((new Date(iso) - Date.now()) / 60000); if (m <= 0) return ago(iso); if (m < 60) return 'in ' + m + ' min'; const h = Math.floor(m / 60); return h < 48 ? 'in ' + h + ' h ' + (m % 60) + ' min' : 'in ' + Math.round(h / 24) + ' days'; }
+  // A passed reset makes a seat eligible, not ready: the loop checks it first (GAL-D50).
+  function seatRow(s, L) {
+    const due = s.status === 'cooling' && new Date(s.cooldown_until) <= Date.now();
+    const working = L.state === 'dispatched' && L.current_seat === s.id;
+    const chip = !s.in_pool ? ['dim', 'not in rotation'] : working ? ['info', 'working'] : due ? ['info', 'check due'] : s.status === 'cooling' ? ['warn', 'used up'] : s.status === 'disabled' ? ['bad', 'needs the operator'] : ['ok', 'ready'];
+    const back = s.status === 'cooling' ? fmtDT(s.cooldown_until) + ' (' + when(s.cooldown_until) + ')<div class="muted">' + (s.cooldown_source === 'vendor' ? 'reset time from the vendor' : 'next try; the vendor gave no time') + '</div>' : (s.status === 'disabled' ? 'when the operator clears it' : !s.in_pool ? 'not used' : working ? 'after this run' : 'now');
+    const u = s.usage;
+    const use = u ? (u.windows.map(w => '<div>' + esc(w.name) + ': ' + num(w.used_percent) + '% used' + (w.resets_at ? ', resets ' + fmtDT(w.resets_at) : '') + '</div>').join('') || '<div>no limits reported</div>') + '<div class="muted">read ' + fmtDT(u.read_at) + ' (' + ago(u.read_at) + ')</div>' : '<span class="muted">never read</span>';
+    return '<tr><td><span class="mono">' + esc(s.id) + '</span><div class="small muted">' + (s.in_pool ? esc(s.model) : 'no longer in the pool') + '</div></td><td><span class="chip ' + chip[0] + '">' + chip[1] + '</span>' + (s.reason ? '<div class="small muted">' + esc(s.reason) + '</div>' : '') + '</td><td class="small">' + back + '</td><td class="small">' + use + '</td></tr>';
+  }
   function kv(p) { return '<dt>' + esc(p[0]) + '</dt><dd>' + p[1] + '</dd>'; }
   function lvl(l) { return l === 'high' ? 'bad' : (l === 'medium' ? 'warn' : 'info'); }
   function laneKey(n) { const m = /^M(\d+)/.exec(n); return m ? +m[1] : 99; }
