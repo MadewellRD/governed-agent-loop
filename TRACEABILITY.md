@@ -77,3 +77,4 @@ A new ledger entry lands with its row in the same change.
 | GAL-D51 | `scripts/gate.template.ps1` | cross-vendor-review | operative |  |
 | GAL-D52 | `skill/governed-agent-loop-setup/SKILL.md` | each seat is the operator's own | operative |  |
 | GAL-D53 | `scripts/seat-container.template.ps1` | Runs coding seats, and the gate over their work, in locked-down containers | operative |  |
+| GAL-D54 | `scripts/prompt-pin.template.ps1` | What a tick takes from disk must be what -Ref holds | operative |  |

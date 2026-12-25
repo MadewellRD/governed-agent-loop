@@ -20,6 +20,11 @@
   same body hash. On a pass it prints 'PIN <name> <hex>', which the tick
   compares with the PROMPT PIN line of its own prompt before taking the mutex.
 
+  -Verify also compares the files a tick runs or opens from the checkout, not by
+  ref, with -Ref (GAL-D54): the protocol, the seat scripts, this script and the
+  seat container's files. A file that is missing or differs is a mismatch, and
+  the operator brings the checkout up to -Ref. Line endings do not count.
+
   Exit 0 on a pass, 1 on a mismatch, 2 when a precondition fails (a file or ref
   unreadable, no body, an unresolved placeholder, a pins file without the name).
 
@@ -127,6 +132,21 @@ if ($File) {
     if ($stored.Pin -cne $want) { $fail.Add("the stored prompt carries PROMPT PIN '$($stored.Pin)', the pins file says '$want'") }
     $storedHash = Get-BodyHash $stored.Body
     if ($storedHash -cne $want) { $fail.Add("the stored prompt body hashes to $storedHash, the pins file says $want") }
+}
+
+# What a tick takes from disk must be what -Ref holds (GAL-D54).
+$top = "$(& git rev-parse --show-toplevel 2>$null)"
+if ($LASTEXITCODE -ne 0 -or -not $top) { Stop-Pin 2 'not inside a checkout, so the files a tick runs cannot be compared' }
+$loopHome = (Split-Path -Parent $PinsPath).Replace('\', '/')
+$onDisk = @('prompt-pin', 'seat-container', 'seat-dispatch', 'seats' | ForEach-Object { "scripts/$_.ps1" }) + @("$loopHome/pm-tick.md", "$loopHome/container")
+$held = @(& git -c core.quotePath=false ls-tree -r --full-tree $Ref -- @onDisk)
+if ($LASTEXITCODE -ne 0) { Stop-Pin 2 "the files at $Ref cannot be listed" }
+foreach ($line in $held) {
+    $entry, $path = $line -split "`t", 2
+    $abs = Join-Path -Path $top -ChildPath $path
+    if (-not (Test-Path -LiteralPath $abs -PathType Leaf)) { $fail.Add("$path is on $Ref and missing from the checkout $top"); continue }
+    $blob = & git -C $top hash-object "--path=$path" -- $abs
+    if ($LASTEXITCODE -ne 0 -or $blob -cne ($entry -split ' ')[2]) { $fail.Add("$path in the checkout $top differs from $Ref") }
 }
 
 if ($fail.Count) {

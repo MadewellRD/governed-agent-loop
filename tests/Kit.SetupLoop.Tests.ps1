@@ -129,14 +129,24 @@ Describe 'setup-loop on a scratch repository' {
     $rules | Should -Not -Match '\{\{'
   }
 
-  It 'pins the tick prompt on the arming branch, and the armed pin verifies (GAL-D45)' {
+  It 'pins the tick prompt on the arming branch, and the armed pin verifies once a checkout holds it (GAL-D45, GAL-D54)' {
     $pinned = (Get-Git $repo @('show', 'ops/arm-gal:ops/pm/prompts/tick.prompt.md')).Out
     $pinned[-1] | Should -Match '^PROMPT PIN: [0-9a-f]{64}$'
     $armedScript = Join-Path $TestDrive 'armed-prompt-pin.ps1'
     [System.IO.File]::WriteAllText($armedScript, ((Get-Git $repo @('show', 'ops/arm-gal:scripts/prompt-pin.ps1')).Out -join "`n"))
+    # The repository's own checkout lacks the armed files until the operator updates it.
+    $updated = Join-Path $TestDrive 'updated-checkout'
+    & git clone -q -b ops/arm-gal $repo $updated 2>$null
+    $verify = @('-Verify', '-Ref', 'ops/arm-gal', '-PromptPath', 'ops/pm/prompts/tick.prompt.md', '-PinsPath', 'ops/pm/prompt-pins.json')
     Push-Location $repo
     try {
-      $out = & pwsh -NoProfile -File $armedScript -Verify -Ref 'ops/arm-gal' -PromptPath 'ops/pm/prompts/tick.prompt.md' -PinsPath 'ops/pm/prompt-pins.json' 2>&1 | Out-String
+      $behind = & pwsh -NoProfile -File $armedScript @verify 2>&1 | Out-String
+      $LASTEXITCODE | Should -Be 1
+      $behind | Should -Match 'scripts/seats\.ps1 is on ops/arm-gal and missing from the checkout'
+    } finally { Pop-Location }
+    Push-Location $updated
+    try {
+      $out = & pwsh -NoProfile -File $armedScript @verify 2>&1 | Out-String
       $LASTEXITCODE | Should -Be 0 -Because $out
     } finally { Pop-Location }
     $out | Should -Match ('PIN tick ' + $pinned[-1].Substring(12))

@@ -172,6 +172,50 @@ Describe 'prompt-pin -Verify' {
   }
 }
 
+Describe 'prompt-pin -Verify compares what a tick takes from disk with main (GAL-D54)' {
+
+  BeforeEach {
+    $repo = (New-PinnedRepo).Repo
+    foreach ($d in 'scripts', 'ops/pm/container') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $repo $d) }
+    foreach ($s in 'seats', 'seat-dispatch', 'seat-container', 'prompt-pin') { [System.IO.File]::WriteAllText((Join-Path $repo "scripts/$s.ps1"), "# $s`nexit 0`n") }
+    [System.IO.File]::WriteAllText((Join-Path $repo 'ops/pm/container/egress.json'), "{}`n")
+    Save-OnMain $repo 'ops/pm/pm-tick.md' "# protocol`n"
+  }
+
+  It 'passes when the checkout holds main, from a subfolder and with CRLF line endings too' {
+    & git -C $repo config core.autocrlf true
+    [System.IO.File]::WriteAllText((Join-Path $repo 'scripts/seats.ps1'), "# seats`r`nexit 0`r`n")
+    $r = Invoke-Pin $repo @('-Verify')
+    $r.Exit | Should -Be 0 -Because "$($r.Out) $($r.Err)"
+    (Invoke-Pin (Join-Path $repo 'scripts') @('-Verify')).Exit | Should -Be 0
+  }
+
+  It 'refuses when <rel> on disk differs from main (negative control)' -ForEach @(
+    @{ rel = 'scripts/seats.ps1' }, @{ rel = 'scripts/seat-dispatch.ps1' }, @{ rel = 'scripts/seat-container.ps1' }
+    @{ rel = 'scripts/prompt-pin.ps1' }, @{ rel = 'ops/pm/pm-tick.md' }, @{ rel = 'ops/pm/container/egress.json' }
+  ) {
+    [System.IO.File]::AppendAllText((Join-Path $repo $rel), "changed`n")
+    $r = Invoke-Pin $repo @('-Verify')
+    $r.Exit | Should -Be 1
+    $r.Out | Should -Match "$([regex]::Escape($rel)) in the checkout .* differs from main"
+    $r.Out | Should -Not -Match "PIN tick"
+  }
+
+  It 'refuses in a checkout that never received the files, as after an arming merge (negative control)' {
+    & git -C $repo switch -q -c behind 'HEAD~1' 2>$null
+    $r = Invoke-Pin $repo @('-Verify')
+    $r.Exit | Should -Be 1
+    $r.Out | Should -Match 'scripts/seats\.ps1 is on main and missing from the checkout'
+    & git -C $repo merge -q --ff-only main 2>$null
+    (Invoke-Pin $repo @('-Verify')).Exit | Should -Be 0
+  }
+
+  It 'ignores a file the tick does not run' {
+    [System.IO.File]::WriteAllText((Join-Path $repo 'README.md'), "edited`n")
+    (Invoke-Pin $repo @('-Verify')).Exit | Should -Be 0
+  }
+}
+
 Describe 'the refusal is written where the tick reads it' {
 
   It 'the tick prompt checks its pin before the mutex and names the refusal line' {

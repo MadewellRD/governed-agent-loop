@@ -3,7 +3,8 @@
 #
 # Build it with scripts/seat-container.ps1 -Action Build, which prints the
 # digest that dispatch needs. A project that needs a toolchain builds its own
-# image FROM that digest and passes the new digest instead. It must end with
+# image FROM the name given to that build (Docker cannot build FROM the digest of an
+# image that was never pushed) and passes the new image's digest. It must end with
 # USER 1000:1000 and leave /opt/gal and /usr/local/bin/git as they are.
 #
 # To move a pin: change the version and its checksum together, rebuild, and run

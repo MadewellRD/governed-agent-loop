@@ -117,7 +117,7 @@ portable. For each, the token names you will resolve are listed.
 Also collect the unnumbered values: `{{PROJECT_NAME}}`, `{{PM_IDENTITY}}`
 (the supervisor's commit identity, distinct from the operator's),
 `{{PRODUCT_INVARIANTS}}` (the product's hard invariants, pasted or pointed at; they
-go into `AGENTS.md` as written), `{{AGENT_RULES_FILE}}` (always `AGENTS.md`, which
+go into `AGENTS.md` as written, and the review reads them there), `{{AGENT_RULES_FILE}}` (always `AGENTS.md`, which
 every profile reads; do not ask), `{{PROJECT_STATE_FILE}}`,
 `{{BUILD_STATE_FILE}}`, and the timing values `{{LOCK_STALE_MINUTES}}` (50),
 `{{LIVENESS_GRACE_MINUTES}}` (10), `{{WATCHDOG_STALE_HOURS}}` (3),
@@ -213,7 +213,8 @@ uses. setup-loop refuses to run while one of them is wrong.
 
 It takes about ten minutes and prints a digest reference, which goes into `image` in
 `seats.json`. If the gate needs a toolchain that the image lacks, build a project
-image from that digest, as `container/Dockerfile` explains, and use the new digest.
+image `FROM gal-seat:<project label>`, as `container/Dockerfile` explains, and use the
+new image's digest.
 
 setup-loop adds `.pm-status/` and `.worktrees/` to the target's `.gitignore`.
 Every other kit file (the docs, this skill, and the kit's own checks and tests)
@@ -248,6 +249,12 @@ the pins file, which it writes with `prompt-pin -Pin` from the resolved kit's
 `prompts/tick.prompt.md` (GAL-D45). Review that branch with the user and
 merge it through the project's own gate before step 4: the protocol reads every
 loop file except the cursor from main.
+
+Once it has merged, the user brings the repository's own checkout up to main. It
+stays on a branch other than main, so with nothing uncommitted there,
+`git merge --ff-only <main>` is enough. A tick opens the protocol and runs the seat
+scripts from that checkout, and refuses while one of them differs from main
+(GAL-D54). Do the same after any later merge that changes them.
 
 It is idempotent: a re-run with both branches present changes nothing and exits
 0. If it fails a precondition it exits 1 before creating anything; report the
@@ -434,6 +441,8 @@ evidence you used:
   real steps replaced by `exit 0`, writes a receipt whose `bound_tree_hash`
   equals an independent SHA-256 over the sorted `git ls-files -s` manifest with
   the receipts dir excluded, and whose `binds_commit` is `true`.
+- `prompt-pin.ps1 -Verify`, run in the repository's own checkout, exits 0: the prompt
+  is pinned, and the protocol and scripts there are the ones on main (GAL-D54).
 - `CLAUDE.md` on main holds only `@AGENTS.md`, and `AGENTS.md` holds the product's
   hard invariants and is under 24,000 bytes.
 - `seats.ps1 -Homes` prints `"private": true`, `-Probe` prints `"dispatch": true` for

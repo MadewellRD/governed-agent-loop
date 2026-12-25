@@ -140,7 +140,9 @@ files would tell Claude and the coding agents different things. Move the text to
 
 **Your step:** review `ops/arm-gal` and merge it into main through your normal
 pull request and gate. The loop reads everything except the cursor from main, so
-nothing works until this lands.
+nothing works until this lands. Then bring your own checkout up to date: with nothing
+uncommitted there, run `git merge --ff-only main` on the branch it is on. A tick runs
+its scripts from that checkout and refuses while they differ from main (GAL-D54).
 
 ### 5. Log your coding seats in
 
@@ -291,7 +293,8 @@ on its own (GAL-D07, GAL-D45).
 
    It rewrites `ops/pm/prompts/tick.prompt.md` and the pins file and prints
    `PINNED tick <hex>`. Commit both and merge through your gate. From that merge
-   until step 3 is done, ticks refuse; keep the gap short.
+   until step 3 is done, ticks refuse; keep the gap short. If the protocol or a seat
+   script changed too, bring your checkout up to main as in step 4 of the setup.
 3. Replace the supervisor task's prompt with the merged file's text. Leave its
    model and schedule alone.
 4. Read the stored prompt back and run `prompt-pin.ps1 -Verify -File <read-back>`.
