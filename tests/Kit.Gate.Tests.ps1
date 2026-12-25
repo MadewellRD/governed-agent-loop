@@ -47,9 +47,9 @@ BeforeAll {
 
   function Invoke-Gate {
     param([string] $Repo, [hashtable] $Params = @{}, [hashtable] $Environment = @{})
-    $vars = @{ GAL_ROLE = 'supervisor'; GAL_IDENTITY = 'gate-test'; GAL_JOB_ID = $null; GAL_PACKET = $null; GAL_UNIT = $null; GAL_UNIT_CLOSES = $null; TEST_DATABASE_URL = 'postgres://gate-test.invalid/db' }
+    $vars = @{ GAL_ROLE = 'supervisor'; GAL_IDENTITY = 'gate-test'; GAL_JOB_ID = $null; GAL_PACKET = $null; GAL_UNIT = $null; GAL_UNIT_CLOSES = $null; GAL_AGENT_RUNS = $null; TEST_DATABASE_URL = 'postgres://gate-test.invalid/db' }
     foreach ($k in $Environment.Keys) { $vars[$k] = $Environment[$k] }
-    $p = @{ ToolchainName = '' }
+    $p = @{ ToolchainName = ''; MainBranch = 'main'; SupervisorIdentity = 'gate-test <gate-test@example.invalid>' }
     foreach ($k in $Params.Keys) { $p[$k] = $Params[$k] }
     $saved = @{}
     foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
@@ -218,7 +218,7 @@ Describe 'Gate preconditions and fields' {
 
   It 'records the plan unit and whether the packet closes it (GAL-D44)' {
     $repo = New-ScratchRepo 'unit-closes'
-    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } @{ GAL_PACKET = 'PKT-043'; GAL_UNIT = 'U-7'; GAL_UNIT_CLOSES = 'true' }
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } @{ GAL_ROLE = 'operator'; GAL_PACKET = 'PKT-043'; GAL_UNIT = 'U-7'; GAL_UNIT_CLOSES = 'true' }
     $r.Exit | Should -Be 0 -Because $r.Output
     $r.Receipt.unit | Should -Be 'U-7'
     $r.Receipt.closes_unit | Should -BeTrue
@@ -228,7 +228,7 @@ Describe 'Gate preconditions and fields' {
 
   It 'writes null unit fields when no unit is declared (GAL-D44)' {
     $repo = New-ScratchRepo 'unit-none'
-    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } @{ GAL_PACKET = 'PKT-044' }
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps } @{ GAL_ROLE = 'operator'; GAL_PACKET = 'PKT-044' }
     $r.Exit | Should -Be 0 -Because $r.Output
     $r.Receipt.PSObject.Properties.Name | Should -Contain 'unit'
     $r.Receipt.unit | Should -BeNullOrEmpty
@@ -299,6 +299,141 @@ Describe 'Gate preconditions and fields' {
     $r.Exit | Should -Be 1
     $r.Receipt.preconditions.database_count_recorded | Should -BeFalse
     Test-Receipt $r.Text | Should -BeTrue
+  }
+}
+
+Describe 'Gate agent runs (GAL-D47)' {
+
+  BeforeAll {
+    # main, then a packet branch: one supervisor bookkeeping commit, two commits
+    # by codex-a, one by gemini-a. HEAD is the delivered tip.
+    function Add-Commit([string] $Repo, [string] $File, [string] $Author) {
+      [System.IO.File]::WriteAllText((Join-Path $Repo $File), "$File`n")
+      Invoke-Git $Repo add -- $File
+      if ($Author) { Invoke-Git $Repo commit -q -m "add $File" "--author=$Author" } else { Invoke-Git $Repo commit -q -m "add $File" }
+      return (Invoke-Git $Repo rev-parse HEAD)
+    }
+    function New-Run([int] $Number, [string] $Seat, [string] $Before, [string] $After, [string] $Outcome) {
+      $codex = $Seat -like 'codex-*'
+      [ordered]@{
+        run = $Number; seat = $Seat; profile = $(if ($codex) { 'codex' } else { 'antigravity' })
+        model = $(if ($codex) { 'gpt-6.3-astra' } else { 'gemini-4-neon-high' }); effort = $(if ($codex) { 'medium' } else { 'high' })
+        job_id = "job-$Number"; started_at = "2026-12-24T0${Number}:00:00Z"; ended_at = "2026-12-24T0${Number}:30:00Z"
+        tip_before = $Before; tip_after = $After; outcome = $Outcome; checkpoint_ref = $null
+      }
+    }
+    function New-PacketRepo([string] $Name) {
+      $repo = New-ScratchRepo $Name
+      Invoke-Git $repo branch -M main
+      Invoke-Git $repo switch -q -c agent/packet
+      $cut = Add-Commit $repo 'bookkeeping.md' ''
+      $a1 = Add-Commit $repo 'a1.txt' 'GAL agent (codex-a) <agent@gal.invalid>'
+      $a2 = Add-Commit $repo 'a2.txt' 'GAL agent (codex-a) <agent@gal.invalid>'
+      $b1 = Add-Commit $repo 'b1.txt' 'GAL agent (gemini-a) <agent@gal.invalid>'
+      [pscustomobject]@{ Repo = $repo; Cut = $cut; A1 = $a1; A2 = $a2; B1 = $b1; Runs = @((New-Run 1 'codex-a' $cut $a2 'quota'), (New-Run 2 'gemini-a' $a2 $b1 'ended')) }
+    }
+    function Invoke-PacketGate($Packet, $Runs, [hashtable] $More = @{}) {
+      $text = if ($null -eq $Runs) { $null } elseif ($Runs -is [string]) { $Runs } else { ConvertTo-Json -InputObject @($Runs) -Depth 5 -Compress }
+      $vars = @{ GAL_PACKET = 'PKT-050'; GAL_AGENT_RUNS = $text }
+      foreach ($k in $More.Keys) { $vars[$k] = $More[$k] }
+      Invoke-Gate $Packet.Repo @{ StepsFile = $passSteps } $vars
+    }
+    function Assert-Refused($Result, [string] $Pattern) {
+      $Result.Exit | Should -Be 1
+      $Result.Receipt.preconditions.agent_runs_cover_packet | Should -BeFalse
+      $Result.Receipt.all_passed | Should -BeFalse
+      $Result.Receipt.agent_runs | Should -BeNullOrEmpty
+      $Result.Receipt.agent_runs_problem | Should -Match $Pattern
+      Test-Receipt $Result.Text | Should -BeTrue
+    }
+  }
+
+  It 'names both seats and the commits each produced (SEAT-060, SEAT-061)' {
+    $p = New-PacketRepo 'runs-two'
+    $r = Invoke-PacketGate $p $p.Runs
+    $r.Exit | Should -Be 0 -Because $r.Output
+    $r.Receipt.preconditions.agent_runs_cover_packet | Should -BeTrue
+    @($r.Receipt.agent_runs).Count | Should -Be 2
+    $r.Receipt.agent_runs[0].seat | Should -Be 'codex-a'
+    @($r.Receipt.agent_runs[0].commits) -join ' ' | Should -Be "$($p.A1) $($p.A2)"
+    $r.Receipt.agent_runs[0].outcome | Should -Be 'quota'
+    $r.Receipt.agent_runs[1].seat | Should -Be 'gemini-a'
+    $r.Receipt.agent_runs[1].model | Should -Be 'gemini-4-neon-high'
+    @($r.Receipt.agent_runs[1].commits) -join ' ' | Should -Be $p.B1
+    $r.Text | Should -Match '"started_at":\s*"2026-12-24T01:00:00Z"'
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+
+  It 'keeps one run, and a run that committed nothing, as arrays' {
+    $p = New-PacketRepo 'runs-empty'
+    $r = Invoke-PacketGate $p @((New-Run 1 'codex-a' $p.Cut $p.Cut 'transient'), (New-Run 2 'codex-a' $p.Cut $p.A2 'ended'), (New-Run 3 'gemini-a' $p.A2 $p.B1 'ended'))
+    $r.Exit | Should -Be 0 -Because $r.Output
+    @($r.Receipt.agent_runs[0].commits).Count | Should -Be 0
+    Invoke-Git $p.Repo reset -q --hard $p.A2
+    $one = Invoke-PacketGate $p @(New-Run 1 'codex-a' $p.Cut $p.A2 'ended')
+    $one.Exit | Should -Be 0 -Because $one.Output
+    Test-Receipt $one.Text | Should -BeTrue
+  }
+
+  It 'fails when the runs are missing, empty or unreadable (SEAT-062, negative control)' {
+    $p = New-PacketRepo 'runs-missing'
+    Assert-Refused (Invoke-PacketGate $p $null) 'is not set'
+    Assert-Refused (Invoke-PacketGate $p '[]') 'holds no run'
+    Assert-Refused (Invoke-PacketGate $p '{ "run": 1 }') 'not a JSON array'
+    Assert-Refused (Invoke-PacketGate $p 'codex-a did it') 'not JSON'
+  }
+
+  It 'fails when a commit belongs to no run (SEAT-062, negative control)' {
+    $p = New-PacketRepo 'runs-short'
+    Assert-Refused (Invoke-PacketGate $p @($p.Runs[0])) "commit $($p.B1) belongs to no run"
+  }
+
+  It 'fails when a commit does not carry its run''s seat (SEAT-061, negative control)' {
+    $p = New-PacketRepo 'runs-wrong-seat'
+    Assert-Refused (Invoke-PacketGate $p @((New-Run 1 'codex-b' $p.Cut $p.A2 'quota'), $p.Runs[1])) 'does not carry the name of seat codex-b'
+    $fake = Add-Commit $p.Repo 'fake.txt' ''
+    Assert-Refused (Invoke-PacketGate $p @($p.Runs[0], (New-Run 2 'gemini-a' $p.A2 $fake 'ended'))) 'does not carry the name of seat gemini-a'
+  }
+
+  It 'fails on a run that overlaps another, is unfinished, is misnumbered or names unknown tips (negative control)' {
+    $p = New-PacketRepo 'runs-bad'
+    Assert-Refused (Invoke-PacketGate $p @((New-Run 1 'codex-a' $p.Cut $p.A2 'quota'), (New-Run 2 'codex-a' $p.A1 $p.A2 'ended'))) 'belongs to runs 1 and 2'
+    $open = New-Run 2 'gemini-a' $p.A2 $p.B1 'ended'
+    $open.outcome = $null
+    Assert-Refused (Invoke-PacketGate $p @($p.Runs[0], $open)) 'run 2 has no valid outcome'
+    Assert-Refused (Invoke-PacketGate $p @($p.Runs[1], $p.Runs[0])) 'run 1 is not numbered 1'
+    Assert-Refused (Invoke-PacketGate $p @((New-Run 1 'codex-a' $p.Cut ('0' * 40) 'ended'))) 'does not descend'
+  }
+
+  It 'accepts a packet re-cut onto a moved main with cherry-pick -x, and refuses one without the source line' {
+    $p = New-PacketRepo 'runs-recut'
+    Invoke-Git $p.Repo switch -q main
+    $null = Add-Commit $p.Repo 'moved.txt' ''
+    Invoke-Git $p.Repo switch -q -c agent/recut
+    Invoke-Git $p.Repo cherry-pick -x "main..agent/packet"
+    $r = Invoke-PacketGate $p $p.Runs
+    $r.Exit | Should -Be 0 -Because $r.Output
+    @($r.Receipt.agent_runs[1].commits) -join ' ' | Should -Be $p.B1
+    Invoke-Git $p.Repo switch -q -c agent/recut-silent main
+    Invoke-Git $p.Repo cherry-pick "main..agent/packet"
+    Assert-Refused (Invoke-PacketGate $p $p.Runs) 'belongs to no run'
+  }
+
+  It 'fails closed when the integration branch is not in the repository (negative control)' {
+    $p = New-PacketRepo 'runs-no-main'
+    Invoke-Git $p.Repo branch -m main trunk
+    Assert-Refused (Invoke-PacketGate $p $p.Runs) 'integration branch main'
+  }
+
+  It 'asks for no runs from an agent, an operator or a supervisor run outside a packet' {
+    $p = New-PacketRepo 'runs-exempt'
+    foreach ($vars in @(@{ GAL_ROLE = 'agent' }, @{ GAL_ROLE = 'operator' }, @{ GAL_PACKET = $null })) {
+      $r = Invoke-PacketGate $p $p.Runs $vars
+      $r.Exit | Should -Be 0 -Because $r.Output
+      $r.Receipt.agent_runs | Should -BeNullOrEmpty
+      $r.Receipt.preconditions.PSObject.Properties.Name | Should -Not -Contain 'agent_runs_cover_packet'
+      Test-Receipt $r.Text | Should -BeTrue
+    }
   }
 }
 

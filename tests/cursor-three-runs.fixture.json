@@ -1,0 +1,95 @@
+{
+  "schema": "gal-cursor-v1",
+  "state": "dispatched",
+  "current_packet": "PKT-021",
+  "current_unit": null,
+  "job_id": "job-3",
+  "last_job_id": "job-2",
+  "branch": "agent/PKT-021",
+  "worktree": ".worktrees/agent-PKT-021",
+  "branch_tip_at_dispatch": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "attempt": 1,
+  "dispatched_at": "2026-12-24T21:05:00Z",
+  "timeout_ms": 14400000,
+  "seats": {
+    "codex-a": {
+      "status": "cooling",
+      "cooldown_until": "2026-12-28T09:00:00Z",
+      "cooldown_source": "vendor",
+      "reason": "quota: weekly window full",
+      "usage": {
+        "read_at": "2026-12-24T19:10:00Z",
+        "windows": [
+          {
+            "name": "weekly",
+            "used_percent": 100,
+            "resets_at": "2026-12-28T09:00:00Z"
+          }
+        ]
+      }
+    },
+    "codex-b": {
+      "status": "disabled",
+      "cooldown_until": null,
+      "cooldown_source": null,
+      "reason": "auth: the login was refused",
+      "usage": null
+    }
+  },
+  "current_seat": "gemini-a",
+  "runs": [
+    {
+      "run": 1,
+      "seat": "codex-a",
+      "profile": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "medium",
+      "job_id": "job-1",
+      "started_at": "2026-12-24T18:00:00Z",
+      "ended_at": "2026-12-24T19:09:00Z",
+      "tip_before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tip_after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "outcome": "quota",
+      "checkpoint_ref": "refs/gal/checkpoint/PKT-021/1"
+    },
+    {
+      "run": 2,
+      "seat": "codex-b",
+      "profile": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "medium",
+      "job_id": "job-2",
+      "started_at": "2026-12-24T20:05:00Z",
+      "ended_at": "2026-12-24T20:05:09Z",
+      "tip_before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tip_after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "outcome": "auth",
+      "checkpoint_ref": null
+    },
+    {
+      "run": 3,
+      "seat": "gemini-a",
+      "profile": "antigravity",
+      "model": "gemini-4-neon-high",
+      "effort": "high",
+      "job_id": "job-3",
+      "started_at": "2026-12-24T21:05:00Z",
+      "ended_at": null,
+      "tip_before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tip_after": null,
+      "outcome": null,
+      "checkpoint_ref": null
+    }
+  ],
+  "wake_at": null,
+  "merge_hold": {
+    "active": false
+  },
+  "lock": null,
+  "queued": [],
+  "parked": [
+    "codex-b needs a new login"
+  ],
+  "dec_pending_inbox": [],
+  "last_tick": "2026-12-24T21:05:20Z"
+}

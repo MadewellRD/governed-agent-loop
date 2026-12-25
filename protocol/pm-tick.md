@@ -64,6 +64,15 @@ defaults stated here.
   its `Return` action, which moves the packet branch only after the bundle passes
   every check. Exit code 90 is a refusal; park it with its message, never retry it
   around the script.
+- **The seat pool (GAL-D47).** Seat facts live in three places, and none repeats
+  another. `{{SP:1:LOOP_HOME}}/seats.json` on `{{SP:1:MAIN}}` says which seats
+  exist, in what order, on which login and at which settings; it changes only
+  under the gate. The cursor's `seats` says how each one is now: `ready`,
+  `cooling` until a time, or `disabled` until the operator clears it. A seat with
+  no entry there is ready. The cursor's `runs` says who worked on the packet in
+  flight, one entry for each job, and the gate copies it into the receipt that
+  merges the packet. Never write a login, an account name or a setting into the
+  cursor, and never add a seat there.
 - Every timestamp you write is read from the host clock via a command. Never
   estimated. A forward-dated lock suppresses legitimate ticks for the length of
   the skew.
@@ -243,6 +252,11 @@ means the returned work was refused and the branch did not move: park the messag
 and treat the packet as rejected. Then remove that worktree, which is detached and
 holds nothing of the agent's, and create it again on the packet branch with
 `git worktree add <worktree> <branch>`, so steps 4 to 6 work on the delivered tip.
+
+Complete the last entry of the cursor's `runs` (GAL-D47): `ended_at` (host clock),
+`tip_after` as the full 40-character sha of the packet branch now, and `outcome`.
+The outcome is `ended` when the packet's agent receipt was committed after
+`tip_before`, and `failed` otherwise, whatever the exit code or the output says.
 Go to step 4.
 
 3e. If the status is not terminal, apply 3g first. If the job is not dead by boot
@@ -331,7 +345,10 @@ with `GAL_ROLE=supervisor`, `GAL_PACKET` set to the packet id, and, when the
 packet's **Plan unit** line names a unit, `GAL_UNIT` set to it and
 `GAL_UNIT_CLOSES` set to `true` or `false` from its **Closes unit** line, so the
 receipt carries the evidence the status plane derives unit status from
-(GAL-D44). It is long; poll with small log reads rather than waiting synchronously. The gate must
+(GAL-D44). Set `GAL_AGENT_RUNS` to the cursor's `runs` as compact JSON. The gate
+fails unless every commit on the packet branch belongs to one run, under that
+run's seat name, or is yours (GAL-D47). For a carriage (8a'), which no agent
+wrote, set neither `GAL_PACKET` nor `GAL_AGENT_RUNS`. The gate is long; poll with small log reads rather than waiting synchronously. The gate must
 confirm its preconditions are set (`{{SP:7:EXCLUSIVE_RESOURCES}}` reachable) and
 fail closed if not. A step that cannot run fails the gate (GAL-D20); a skip counts
 only where a ratified decision made that step conditional and the receipt names
@@ -518,8 +535,15 @@ Abort if lock ownership or `merge_hold` changed.
 
 8f. Write to the cursor: `state: dispatched`, `current_packet`, `current_unit`
 (from the packet's **Plan unit** line, null for none), `job_id`, `branch`,
-`worktree`, `branch_tip_at_dispatch`, `dispatched_at` (host clock), `attempt`.
-Whenever a later write clears `current_packet`, it clears `current_unit` too.
+`worktree`, `branch_tip_at_dispatch`, `dispatched_at` (host clock), `attempt` and
+`current_seat`. Add an entry to `runs` with the next number from 1, the `seat`,
+`profile`, `model` and `effort` that `seat-dispatch.ps1 -Action Plan` prints for
+this dispatch, the `job_id`, `started_at` equal to `dispatched_at`, `tip_before`
+as the full 40-character sha, and null in `ended_at`, `tip_after`, `outcome` and
+`checkpoint_ref` (GAL-D47). A second attempt at the same packet adds an entry; it
+never replaces one.
+Whenever a later write clears `current_packet`, it clears `current_unit` and
+`current_seat` too, and empties `runs`.
 
 ---
 

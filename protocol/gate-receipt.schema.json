@@ -38,6 +38,33 @@
       "type": ["boolean", "null"],
       "description": "True when this packet completes its unit, from the packet's Closes unit line. Null exactly when unit is null (GAL-D44)."
     },
+    "agent_runs": {
+      "type": ["array", "null"],
+      "minItems": 1,
+      "description": "Who wrote the packet: the cursor's runs, passed in GAL_AGENT_RUNS, with the commits git finds between each run's two tips (GAL-D47). The supervisor's gate on a packet requires it. Null in every other receipt, and when what was passed could not be read.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run", "seat", "profile", "model", "effort", "started_at", "ended_at", "tip_before", "tip_after", "outcome", "commits"],
+        "properties": {
+          "run": { "type": "integer", "minimum": 1 },
+          "seat": { "type": "string", "pattern": "^(codex|gemini)-[a-z]$" },
+          "profile": { "enum": ["codex", "antigravity"] },
+          "model": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+          "effort": { "type": "string", "pattern": "^[a-z]+$" },
+          "started_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+          "ended_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+          "tip_before": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "tip_after": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "outcome": { "enum": ["ended", "quota", "billing", "auth", "transient", "failed"] },
+          "commits": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-f]{40}$" }, "description": "Oldest first. Empty when the run committed nothing." }
+        }
+      }
+    },
+    "agent_runs_problem": {
+      "type": ["string", "null"],
+      "description": "Why the agent runs were refused. Null when they were accepted or not required."
+    },
     "timestamp_utc": {
       "type": "string",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
@@ -140,6 +167,21 @@
       "schema": "gal-gate-receipt-v2",
       "receipt_id": "239e6e26b70f",
       "packet": "PKT-008",
+      "agent_runs": [
+        {
+          "run": 1, "seat": "codex-a", "profile": "codex", "model": "gpt-6.3-astra", "effort": "medium",
+          "started_at": "2026-10-20T18:02:11Z", "ended_at": "2026-10-20T18:40:37Z",
+          "tip_before": "2961bc4f0a1b2c3d4e5f60718293a4b5c6d7e8f9", "tip_after": "7c0d5e2b9f4a1836d5c7e0b2a9f8461357bd02ce",
+          "outcome": "quota", "commits": ["7c0d5e2b9f4a1836d5c7e0b2a9f8461357bd02ce"]
+        },
+        {
+          "run": 2, "seat": "gemini-a", "profile": "antigravity", "model": "gemini-4-neon-high", "effort": "high",
+          "started_at": "2026-10-20T19:05:02Z", "ended_at": "2026-10-20T19:31:48Z",
+          "tip_before": "7c0d5e2b9f4a1836d5c7e0b2a9f8461357bd02ce", "tip_after": "638a21a0f2c7d1e4b9a35c8d7e6f1a2b3c4d5e6f",
+          "outcome": "ended", "commits": ["638a21a0f2c7d1e4b9a35c8d7e6f1a2b3c4d5e6f"]
+        }
+      ],
+      "agent_runs_problem": null,
       "timestamp_utc": "2026-10-20T20:38:51Z",
       "head_commit_at_gen": "638a21a0f2c7d1e4b9a35c8d7e6f1a2b3c4d5e6f",
       "git_head_at_start": "638a21a0f2c7d1e4b9a35c8d7e6f1a2b3c4d5e6f",
