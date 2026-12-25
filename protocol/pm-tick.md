@@ -414,7 +414,8 @@ pwsh -NoProfile -Command "& ./scripts/seat-container.ps1 -Action Gate -Packet <i
 ```
 
 It passes the gate's exit code on, and copies the gate's new receipt to
-`-ReceiptOut`. Exit 90 or 91 means the gate did not run or wrote no receipt, which
+`-ReceiptOut`. When the agent committed its own receipt for the same tree, the names
+are equal and yours takes its place there; the agent's stays in history. Exit 90 or 91 means the gate did not run or wrote no receipt, which
 is a failed gate. Set these variables on the job; the action hands them to the gate:
 `GAL_ROLE=supervisor`, `GAL_PACKET` set to the packet id, and, when the
 packet's **Plan unit** line names a unit, `GAL_UNIT` set to it and

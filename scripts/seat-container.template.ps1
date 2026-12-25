@@ -40,7 +40,9 @@
     Gate       Clones -Branch at -DispatchTip, and -MainBranch beside it, into a
                fresh volume and runs -Command there with no network and no seat home.
                The files named in -Review reach it as GAL_REVIEWS (GAL-D51). New
-               receipts are copied to -ReceiptOut. Exits with the command's exit code.
+               receipts are copied to -ReceiptOut, and so is one that takes the
+               place of the packet's own receipt for the same tree, which has the
+               same name. Exits with the command's exit code.
     Args       Prints the docker arguments of one -Kind as JSON. Runs nothing.
     Check      Validates a JSON argument list (-ArgsPath) for one -Kind.
 
@@ -404,6 +406,41 @@ function Assert-Free([string] $Volume) {
 
 function Get-CheckpointPath([int] $Run) { return Join-Path -Path (Get-HostGitDir) -ChildPath "gal/checkpoints/$Packet/$Run.bundle" }
 
+# Writes the receipts of a gate to $OutDir and returns how many. $Names are the
+# JSON files in the volume's receipts directory; $Read gives the text of one. A
+# receipt is named after the tree it binds, so the supervisor's gate on a tip whose
+# agent committed a receipt writes a file of the same name, and the later one wins
+# (gate-receipt.schema.json). Only a receipt this packet added may be replaced that
+# way: the gate runs agent-written code, so a change it makes to a review, or to a
+# receipt that is on the integration branch, never leaves the volume.
+function Copy-GateReceipt([string[]] $Names, [scriptblock] $Read, [string] $OutDir) {
+    $dir = $ReceiptsDir.TrimEnd('/')
+    $atTip = @((Invoke-HostGit @('ls-tree', '--name-only', $DispatchTip, "$dir/")).Out | ForEach-Object { ($_ -split '/')[-1] })
+    $merged = @((Invoke-HostGit @('ls-tree', '--name-only', "refs/heads/$MainBranch", "$dir/")).Out | ForEach-Object { ($_ -split '/')[-1] })
+    $count = 0
+    foreach ($n in $Names) {
+        $held = $atTip -ccontains $n
+        if ($held -and ($n -cnotmatch '^[0-9a-f]{12}\.json$' -or $merged -ccontains $n)) { continue }
+        $text = & $Read $n
+        $old = $null
+        if ($held) {
+            $old = ((Invoke-HostGit @('show', "${DispatchTip}:$dir/$n")).Out -join "`n").TrimEnd()
+            if ($text.TrimEnd() -ceq $old) { continue }
+        }
+        try { $null = $text | ConvertFrom-Json } catch { Stop-Seat $ExitRefused "receipt $n is not JSON" }
+        $null = New-Item -ItemType Directory -Force -Path $OutDir
+        $dst = Join-Path -Path (Resolve-Path -LiteralPath $OutDir).ProviderPath -ChildPath $n
+        # A file already there may go only when it is the committed one, unchanged.
+        if ((Test-Path -LiteralPath $dst) -and ($null -eq $old -or [System.IO.File]::ReadAllText($dst).Replace("`r`n", "`n").TrimEnd() -cne $old)) {
+            Stop-Seat $ExitRefused "$dst exists; refusing to overwrite it"
+        }
+        [System.IO.File]::WriteAllText($dst, "$text`n", [System.Text.UTF8Encoding]::new($false))
+        Write-Line "receipt $dst"
+        $count++
+    }
+    return $count
+}
+
 function New-Clone([string] $Volume, [string] $VolumeKind) {
     if ((Get-BranchTip) -cne $DispatchTip) { Stop-Seat $ExitRefused "branch '$Branch' is not at -DispatchTip $DispatchTip" }
     $main = if ($VolumeKind -ceq 'gate') { $MainBranch } else { '' }
@@ -625,18 +662,9 @@ switch -CaseSensitive ($Action) {
         if ($code -eq 125) { Stop-Seat $ExitEngine 'docker could not start the container' }
         if ($ReceiptOut) {
             $dir = $ReceiptsDir.TrimEnd('/')
-            $before = @((Invoke-HostGit @('ls-tree', '--name-only', $DispatchTip, "$dir/")).Out | ForEach-Object { ($_ -split '/')[-1] })
-            $names = @((Invoke-GitBox $volume '' @('ls', '-1', "/work/$dir") -AllowFailure).Out | Where-Object { $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.json$' -and $before -cnotcontains $_ })
-            foreach ($n in $names) {
-                $text = (Invoke-GitBox $volume '' @('head', '-c', '1000000', "/work/$dir/$n")).Out -join "`n"
-                try { $null = $text | ConvertFrom-Json } catch { Stop-Seat $ExitRefused "receipt $n is not JSON" }
-                $null = New-Item -ItemType Directory -Force -Path $ReceiptOut
-                $dst = Join-Path -Path (Resolve-Path -LiteralPath $ReceiptOut).ProviderPath -ChildPath $n
-                if (Test-Path -LiteralPath $dst) { Stop-Seat $ExitRefused "$dst exists; refusing to overwrite it" }
-                [System.IO.File]::WriteAllText($dst, "$text`n", [System.Text.UTF8Encoding]::new($false))
-                Write-Line "receipt $dst"
-            }
-            if ($names.Count -eq 0) { Stop-Seat $ExitRefused "the gate exited $code and wrote no receipt" }
+            $names = @((Invoke-GitBox $volume '' @('ls', '-1', "/work/$dir") -AllowFailure).Out | Where-Object { $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.json$' })
+            $read = { param($n) (Invoke-GitBox $volume '' @('head', '-c', '1000000', "/work/$dir/$n")).Out -join "`n" }
+            if ((Copy-GateReceipt $names $read $ReceiptOut) -eq 0) { Stop-Seat $ExitRefused "the gate exited $code and wrote no receipt" }
         }
         Write-Line "gate ended with exit code $code"
         exit $code
