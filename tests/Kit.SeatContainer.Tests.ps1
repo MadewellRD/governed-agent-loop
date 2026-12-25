@@ -1,0 +1,294 @@
+# The seat container's contract, as far as it holds without a Docker engine
+# (SEAT-090 to SEAT-097): the arguments every container starts with, and the
+# import of a returned bundle into a scratch repository. The live half is
+# scripts/seat-live-check.ps1.
+
+BeforeDiscovery {
+  # Each case takes one setting away from good agent arguments, or adds one that
+  # must never be there. Every one must be refused.
+  $removals = @(
+    @{ Label = '--rm'; Name = '--rm'; Flag = $true }
+    @{ Label = '--init'; Name = '--init'; Flag = $true }
+    @{ Label = '--read-only'; Name = '--read-only'; Flag = $true }
+    @{ Label = '--pull never'; Name = '--pull'; Flag = $false }
+    @{ Label = '--cap-drop ALL'; Name = '--cap-drop'; Flag = $false }
+    @{ Label = 'no-new-privileges'; Name = '--security-opt'; Flag = $false }
+    @{ Label = '--user'; Name = '--user'; Flag = $false }
+    @{ Label = '--memory'; Name = '--memory'; Flag = $false }
+    @{ Label = '--memory-swap'; Name = '--memory-swap'; Flag = $false }
+    @{ Label = '--pids-limit'; Name = '--pids-limit'; Flag = $false }
+    @{ Label = '--cpus'; Name = '--cpus'; Flag = $false }
+    @{ Label = '--tmpfs'; Name = '--tmpfs'; Flag = $false }
+    @{ Label = '--network'; Name = '--network'; Flag = $false }
+  )
+  $additions = @(
+    @{ Label = 'the Docker socket'; Extra = @('--mount', 'type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock') }
+    @{ Label = 'the Docker socket through -v'; Extra = @('-v', '/var/run/docker.sock:/var/run/docker.sock') }
+    @{ Label = 'another seat''s home'; Extra = @('--mount', 'type=volume,src=gal-seat-codex-b,dst=/other') }
+    @{ Label = 'a Windows folder'; Extra = @('--mount', 'type=bind,src=D:\dev\project,dst=/host') }
+    @{ Label = 'the source repository'; Extra = @('--mount', 'type=bind,src=D:/dev/project/.git,dst=/src,readonly') }
+    @{ Label = '--privileged'; Extra = @('--privileged') }
+    @{ Label = 'a capability'; Extra = @('--cap-add', 'NET_ADMIN') }
+    @{ Label = 'a second network'; Extra = @('--network', 'bridge') }
+    @{ Label = 'root'; Extra = @('--user', '0:0') }
+    @{ Label = 'an unconfined seccomp profile'; Extra = @('--security-opt', 'seccomp=unconfined') }
+    @{ Label = 'the host process table'; Extra = @('--pid=host') }
+    @{ Label = '--detach'; Extra = @('--detach') }
+  )
+}
+
+BeforeAll {
+  $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+  $driver = Join-Path $root 'scripts/seat-container.template.ps1'
+  $containerDir = Join-Path $root 'container'
+  $digest = 'gal-seat@sha256:' + ('0123456789abcdef' * 4)
+
+  # Runs the driver in its own process, because it ends with exit. Parameters
+  # travel as JSON so no quoting rule stands between the test and the script.
+  function Invoke-Driver([hashtable] $Params, [string] $In = $root) {
+    $env:GAL_TEST_PARAMS = ConvertTo-Json -InputObject (@{ ContainerDir = $containerDir; Project = 'demo' } + $Params) -Compress -Depth 4
+    $env:GAL_TEST_DRIVER = $driver
+    Push-Location -LiteralPath $In
+    try {
+      $out = & pwsh -NoProfile -Command '$p = $env:GAL_TEST_PARAMS | ConvertFrom-Json -AsHashtable; & $env:GAL_TEST_DRIVER @p; exit $LASTEXITCODE' 2>&1 | ForEach-Object { "$_" }
+      return [pscustomobject]@{ Exit = $LASTEXITCODE; Out = (@($out) -join "`n") }
+    } finally {
+      Pop-Location
+      Remove-Item Env:GAL_TEST_PARAMS, Env:GAL_TEST_DRIVER
+    }
+  }
+
+  function Get-DriverArg([string] $Kind, [string] $SeatProfile = 'codex') {
+    $r = Invoke-Driver @{ Action = 'Args'; Kind = $Kind; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; SeatProfile = $SeatProfile; Command = @('tool', 'an argument') }
+    if ($r.Exit -ne 0) { throw $r.Out }
+    return , [string[]]@($r.Out | ConvertFrom-Json)
+  }
+
+  function Test-DriverArg([string] $Kind, [string[]] $Argv) {
+    $path = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N')).json"
+    [System.IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $Argv))
+    return Invoke-Driver @{ Action = 'Check'; Kind = $Kind; Seat = 'codex-a'; ArgsPath = $path }
+  }
+}
+
+Describe 'Seat container arguments (GAL-D53)' {
+
+  BeforeAll { $agent = Get-DriverArg 'agent' }
+
+  It 'gives the agent exactly the settings of the dispatch fixture (SEAT-091, SEAT-092)' {
+    $i = [Array]::IndexOf($agent, $digest)
+    $i | Should -BeGreaterThan 0
+    $head = ($agent[0..($i - 1)] -join ' ') -replace 'gal-demo-agent-PKT-001-[0-9a-f]{8}', 'NAME' -replace 'gal-demo-codex-[0-9a-f]{8}-net', 'NET'
+    $head | Should -BeExactly ('run --rm --init --read-only --name NAME --label gal.project=demo --label gal.kind=agent --label gal.packet=PKT-001 ' +
+      '--pull never --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --memory 4g --memory-swap 4g --pids-limit 512 --cpus 4 ' +
+      '--tmpfs /tmp:rw,nosuid,nodev,size=4g --network NET --mount type=volume,src=gal-demo-work-PKT-001,dst=/work --mount type=volume,src=gal-seat-codex-a,dst=/seat ' +
+      '--workdir /work --env HOME=/seat --env CODEX_HOME=/seat --env GIT_AUTHOR_NAME=GAL agent (codex-a) --env GIT_COMMITTER_NAME=GAL agent (codex-a) ' +
+      '--env GIT_AUTHOR_EMAIL=agent@gal.invalid --env GIT_COMMITTER_EMAIL=agent@gal.invalid ' +
+      '--env HTTPS_PROXY=http://galproxy:3128 --env https_proxy=http://galproxy:3128 --env HTTP_PROXY=http://galproxy:3128 --env http_proxy=http://galproxy:3128 ' +
+      '--env NO_PROXY=127.0.0.1,localhost --env no_proxy=127.0.0.1,localhost')
+    $agent[($i + 1)..($agent.Count - 1)] -join '|' | Should -BeExactly 'timeout|--kill-after=30|14400|tool|an argument'
+  }
+
+  It 'passes its own check (control for the refusals below)' {
+    $r = Test-DriverArg 'agent' $agent
+    $r.Exit | Should -Be 0 -Because $r.Out
+  }
+
+  It 'refuses the agent when <Label> is taken away (negative control)' -ForEach $removals {
+    $i = [Array]::IndexOf($agent, $Name)
+    $i | Should -BeGreaterThan 0
+    $skip = if ($Flag) { 1 } else { 2 }
+    $cut = [string[]]@($agent[0..($i - 1)] + $agent[($i + $skip)..($agent.Count - 1)])
+    $r = Test-DriverArg 'agent' $cut
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match ([regex]::Escape($Name))
+  }
+
+  It 'refuses the agent when given <Label> (negative control)' -ForEach $additions {
+    $more = [string[]]@(@('run') + $Extra + $agent[1..($agent.Count - 1)])
+    (Test-DriverArg 'agent' $more).Exit | Should -Be 90
+  }
+
+  It 'gives the gate and the git container no network and no seat home (SEAT-094, SEAT-096)' {
+    foreach ($kind in 'gate', 'git') {
+      $a = Get-DriverArg $kind
+      $a[[Array]::IndexOf($a, '--network') + 1] | Should -BeExactly 'none'
+      $a -join ' ' | Should -Not -Match 'gal-seat-'
+      (Test-DriverArg $kind $a).Exit | Should -Be 0
+      $withHome = [string[]]@(@('run', '--mount', 'type=volume,src=gal-seat-codex-a,dst=/seat') + $a[1..($a.Count - 1)])
+      (Test-DriverArg $kind $withHome).Exit | Should -Be 90
+    }
+  }
+
+  It 'mounts the repository read-only, and only for git (SEAT-093)' {
+    $git = Get-DriverArg 'git'
+    @($git | Where-Object { $_ -cmatch '^type=bind,.+\.git,dst=/src,readonly$' }).Count | Should -Be 1
+    @($git | Where-Object { $_ -cmatch '^type=bind' }).Count | Should -Be 1
+    foreach ($kind in 'agent', 'gate', 'proxy') { @((Get-DriverArg $kind) | Where-Object { $_ -cmatch '^type=bind' }).Count | Should -Be 0 }
+    $writable = [string[]]@($git | ForEach-Object { $_ -creplace ',readonly$', '' })
+    (Test-DriverArg 'git' $writable).Exit | Should -Be 90
+  }
+
+  It 'starts the proxy with exactly the hosts egress.json names for <_> (SEAT-092)' -ForEach @('codex', 'antigravity') {
+    $egress = [System.IO.File]::ReadAllText((Join-Path $containerDir 'egress.json')) | ConvertFrom-Json
+    $want = @($egress.profiles.$_)
+    $want.Count | Should -BeGreaterThan 0
+    $want -join ' ' | Should -Not -Match 'github'
+    $a = Get-DriverArg 'proxy' $_
+    $i = [Array]::IndexOf($a, '/opt/gal/proxy.js')
+    $a[($i + 1)..($a.Count - 1)] -join ' ' | Should -BeExactly ($want -join ' ')
+    (Test-DriverArg 'proxy' $a).Exit | Should -Be 0
+  }
+
+  It 'refuses an image that is not pinned: <_> (SEAT-090, negative control)' -ForEach @('gal-seat:latest', 'gal-seat', 'gal-seat@sha256:abc') {
+    $r = Invoke-Driver @{ Action = 'Args'; Kind = 'agent'; Image = $_; Packet = 'PKT-001'; Seat = 'codex-a'; Command = @('tool') }
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'SEAT-090'
+  }
+
+  It 'refuses a seat or packet name that could reach outside its place (negative control)' {
+    foreach ($bad in 'codex-a,dst=/x', '../a', 'a b', '') {
+      (Invoke-Driver @{ Action = 'Args'; Kind = 'agent'; Image = $digest; Packet = 'PKT-001'; Seat = $bad; Command = @('tool') }).Exit | Should -Be 90
+      (Invoke-Driver @{ Action = 'Args'; Kind = 'agent'; Image = $digest; Packet = $bad; Seat = 'codex-a'; Command = @('tool') }).Exit | Should -Be 90
+    }
+  }
+}
+
+Describe 'Seat image pins (SEAT-090)' {
+
+  BeforeAll { $dockerfile = [System.IO.File]::ReadAllText((Join-Path $containerDir 'Dockerfile')) }
+
+  It 'pins the base image by digest and both CLIs by version' {
+    @([regex]::Matches($dockerfile, '(?m)^FROM ')).Count | Should -Be 1
+    $dockerfile | Should -Match '(?m)^FROM \S+@sha256:[0-9a-f]{64}\r?$'
+    $dockerfile | Should -Match '(?m)^ARG CODEX_VERSION=[0-9]+\.[0-9]+\.[0-9]+\r?$'
+    $dockerfile | Should -Match '(?m)^ARG AGY_VERSION=[0-9]+\.[0-9]+\.[0-9]+\r?$'
+    $dockerfile | Should -Match '(?m)^ARG AGY_SHA512=[0-9a-f]{128}\r?$'
+  }
+
+  It 'holds no Claude Code, and turns self-update off for both CLIs' {
+    $dockerfile | Should -Not -Match 'claude'
+    $dockerfile | Should -Match 'AGY_CLI_DISABLE_AUTO_UPDATE=true'
+    $dockerfile | Should -Match 'check_for_update_on_startup = false'
+  }
+}
+
+Describe 'Import of a returned bundle (SEAT-094)' {
+
+  BeforeAll {
+    $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Kit Test'
+    $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'kit-test@example.invalid'
+
+    # A host repository on main with a packet branch, and the agent's clone.
+    function New-Pair {
+      $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+      $repo = Join-Path $TestDrive "host-$id"
+      $work = Join-Path $TestDrive "work-$id"
+      & git init -q -b main $repo 2>$null
+      [System.IO.File]::WriteAllText((Join-Path $repo 'a.txt'), "one`n")
+      & git -C $repo add -A 2>$null
+      & git -C $repo commit -q -m initial 2>$null
+      & git -C $repo branch agent/PKT-001 2>$null
+      & git clone -q --single-branch -b agent/PKT-001 $repo $work 2>$null
+      return [pscustomobject]@{ Repo = $repo; Work = $work; Base = (& git -C $repo rev-parse main); Bundle = (Join-Path $TestDrive "$id.bundle") }
+    }
+    function Add-Work($Pair, [string] $Text) {
+      [System.IO.File]::WriteAllText((Join-Path $Pair.Work 'b.txt'), $Text)
+      & git -C $Pair.Work add -A 2>$null
+      & git -C $Pair.Work commit -q -m "agent: $Text" 2>$null
+    }
+    function Save-Bundle($Pair) {
+      & git -C $Pair.Work bundle create -q $Pair.Bundle "^$($Pair.Base)" refs/heads/agent/PKT-001 2>$null
+    }
+    function Import-Pair($Pair) {
+      return Invoke-Driver @{ Action = 'Import'; Packet = 'PKT-001'; Branch = 'agent/PKT-001'; DispatchTip = $Pair.Base; BundlePath = $Pair.Bundle } $Pair.Repo
+    }
+    function Get-Tip($Pair) { return (& git -C $Pair.Repo rev-parse agent/PKT-001) }
+  }
+
+  AfterAll {
+    # Removed, not set to nothing: an empty name makes every later commit fail.
+    Remove-Item Env:GIT_AUTHOR_NAME, Env:GIT_COMMITTER_NAME, Env:GIT_AUTHOR_EMAIL, Env:GIT_COMMITTER_EMAIL
+    Get-ChildItem -LiteralPath $TestDrive -Recurse -Force -File | Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }
+  }
+
+  It 'moves the branch to the returned tip, and touches nothing else' {
+    $p = New-Pair
+    Add-Work $p 'two'; Add-Work $p 'three'; Save-Bundle $p
+    $r = Import-Pair $p
+    $r.Exit | Should -Be 0 -Because $r.Out
+    $r.Out | Should -Match 'returned 2 commit'
+    Get-Tip $p | Should -BeExactly (& git -C $p.Work rev-parse HEAD)
+    & git -C $p.Repo rev-parse main | Should -BeExactly $p.Base
+    & git -C $p.Repo status --porcelain | Should -BeNullOrEmpty
+  }
+
+  It 'refuses a corrupt bundle and leaves the branch (negative control)' {
+    $p = New-Pair
+    Add-Work $p 'two'; Save-Bundle $p
+    $bytes = [System.IO.File]::ReadAllBytes($p.Bundle)
+    $at = $bytes.Length - 40
+    $bytes[$at] = $bytes[$at] -bxor 0xFF
+    [System.IO.File]::WriteAllBytes($p.Bundle, $bytes)
+    (Import-Pair $p).Exit | Should -Be 90
+    Get-Tip $p | Should -BeExactly $p.Base
+  }
+
+  It 'refuses a file that is not a bundle and leaves the branch (negative control)' {
+    $p = New-Pair
+    [System.IO.File]::WriteAllText($p.Bundle, 'not a bundle')
+    (Import-Pair $p).Exit | Should -Be 90
+    Get-Tip $p | Should -BeExactly $p.Base
+  }
+
+  It 'refuses a rewritten history and leaves the branch (negative control)' {
+    $p = New-Pair
+    & git -C $p.Work commit -q --amend -m 'rewritten root' 2>$null
+    Add-Work $p 'two'; Save-Bundle $p
+    $r = Import-Pair $p
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'does not descend'
+    Get-Tip $p | Should -BeExactly $p.Base
+  }
+
+  It 'refuses a bundle that carries another ref (negative control)' {
+    $p = New-Pair
+    Add-Work $p 'two'
+    & git -C $p.Work branch main 2>$null
+    & git -C $p.Work bundle create -q $p.Bundle "^$($p.Base)" refs/heads/agent/PKT-001 refs/heads/main 2>$null
+    (Import-Pair $p).Exit | Should -Be 90
+    Get-Tip $p | Should -BeExactly $p.Base
+    & git -C $p.Repo rev-parse main | Should -BeExactly $p.Base
+  }
+
+  It 'refuses when the branch moved after dispatch, or is checked out here (negative control)' {
+    $p = New-Pair
+    Add-Work $p 'two'; Save-Bundle $p
+    $tree = Join-Path $TestDrive "tree-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    & git -C $p.Repo worktree add -q $tree agent/PKT-001 2>$null
+    (Import-Pair $p).Out | Should -Match 'checked out in a worktree'
+    & git -C $tree commit -q --allow-empty -m 'supervisor' 2>$null
+    $moved = Get-Tip $p
+    $r = Import-Pair $p
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'not at -DispatchTip'
+    Get-Tip $p | Should -BeExactly $moved
+  }
+}
+
+Describe 'The host never runs git in a work volume (SEAT-095)' {
+
+  It 'is a standing rule of the protocol' {
+    $tick = [System.IO.File]::ReadAllText((Join-Path $root 'protocol/pm-tick.md')) -replace '\s+', ' '
+    $tick | Should -Match 'Never run git inside a work volume from this host'
+    $tick | Should -Match 'GAL-D53'
+  }
+
+  It 'holds in the driver: every git command on /work goes through a container' {
+    $lines = [System.IO.File]::ReadAllLines($driver)
+    $onWork = @($lines | Where-Object { $_ -cmatch "'-C', '/work'" })
+    $onWork.Count | Should -BeGreaterThan 0
+    @($onWork | Where-Object { $_ -cnotmatch "Invoke-GitBox|New-ContainerArg 'git'" }) -join '; ' | Should -BeNullOrEmpty
+    @($lines | Where-Object { $_ -cmatch 'Invoke-HostGit' -and $_ -cmatch '/work|Volume' }) -join '; ' | Should -BeNullOrEmpty
+  }
+}

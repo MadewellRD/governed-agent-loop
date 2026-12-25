@@ -146,6 +146,11 @@ with the swap-point tokens you resolved in step 1:
 | `scripts/status-snapshot.template.ps1` | `scripts/status-snapshot.ps1` |
 | `scripts/status-validate.template.ps1` | `scripts/status-validate.ps1` |
 | `scripts/prompt-pin.template.ps1` | `scripts/prompt-pin.ps1` |
+| `scripts/seat-container.template.ps1` | `scripts/seat-container.ps1` |
+| `container/Dockerfile` | `{{SP:1:LOOP_HOME}}/container/Dockerfile` |
+| `container/git-guard.sh` | `{{SP:1:LOOP_HOME}}/container/git-guard.sh` |
+| `container/proxy.js` | `{{SP:1:LOOP_HOME}}/container/proxy.js` |
+| `container/egress.json` | `{{SP:1:LOOP_HOME}}/container/egress.json` |
 | `status/build-status.template.html` | `{{SP:1:LOOP_HOME}}/status/build-status.html` |
 | `docs/DECISIONS.md` | `{{SP:8:LEDGER_PATH}}`, with a heading for the project's own entries appended |
 | (generated) | `{{SP:8:DEC_QUEUE_PATH}}`, empty, with the kit's header |

@@ -1312,6 +1312,35 @@ Reasoning:   A manual step that nothing checks decays, and this one already had.
 
 ---
 
+### GAL-D53: One locked-down container holds every coding agent
+Date:        2026-12-24
+Decider:     Operator (SEATROT amendment A1)
+Origin:      SEATROT check S01-3 failed. Under the service account, both Codex
+             Windows sandbox modes that need no administrator failed, and Claude
+             Code had no working sandbox on native Windows. A command started by
+             the execution substrate could write outside every root it serves.
+Question:    What contains a coding agent?
+Options:     (a) Each vendor's own sandbox.
+             (b) A Linux subsystem on the same machine.
+             (c) One locked-down container, the same for every vendor.
+Disposition: (c). One image, pinned by digest, serves every seat. The container
+             has a read-only root, no capabilities, a non-root user and fixed
+             limits. Its network reaches named vendor hosts through a proxy and
+             nothing else. The agent works on a volume that holds one packet's
+             clone and never writes to a folder of this machine. Commits return
+             as a git bundle that must descend from the dispatch tip before the
+             packet branch moves. The gate runs agent-written code in the same
+             kind of container, with no network and no seat home.
+Reasoning:   The boundary no longer depends on which vendor is running, so a new
+             vendor inherits it. It was proven with the real CLIs, not read from
+             their documentation. Its costs are stated: a project that builds
+             only on Windows cannot use a seat, and a seat's own login is
+             readable by the agent that runs under it, so the proxy limits where
+             it could go. Entries 46 to 52 are reserved by the SEATROT spec and
+             land with the items that make them operative.
+
+---
+
 ## Adopting this ledger
 
 Copy this file to `docs/DECISIONS.md` in the target repository. Keep the format
