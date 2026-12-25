@@ -73,6 +73,12 @@ defaults stated here.
   flight, one entry for each job, and the gate copies it into the receipt that
   merges the packet. Never write a login, an account name or a setting into the
   cursor, and never add a seat there.
+- **What proves a seat is used up (GAL-D48).** `scripts/seats.ps1` decides, never
+  you. Message text alone never cools a seat, whoever wrote it. Copy the
+  `seat_status` it prints into the cursor's `seats` under that seat's id, exactly
+  as printed. Never write a seat's status from what you read in a log, and never
+  set a `disabled` seat to `ready`: the operator clears it in an attended session.
+  Exit code 90 is a refusal; park it with its message.
 - Every timestamp you write is read from the host clock via a command. Never
   estimated. A forward-dated lock suppresses legitimate ticks for the length of
   the skew.
@@ -202,9 +208,12 @@ the state becomes what 9a determines.
 
 ## Step 2: Setup gate
 
-Take the seat: the entry of `{{SP:1:LOOP_HOME}}/seats.json` with the lowest
-`order`. Confirm it can be dispatched, under the execution profile, with
+Ask for the seat the next job would use, with
+`pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Select"`. Confirm it can be
+dispatched, under the execution profile, with
 `pwsh -NoProfile -Command "& ./scripts/seat-dispatch.ps1 -Action Check -Seat <seat>"`.
+When it names no seat, run the check without `-Seat`: a pool that is only waiting
+for a reset is not a setup fault.
 Exit 0 means the profiles and seats are valid and the seat image and that seat's
 home are on this machine.
 
@@ -255,9 +264,32 @@ holds nothing of the agent's, and create it again on the packet branch with
 
 Complete the last entry of the cursor's `runs` (GAL-D47): `ended_at` (host clock),
 `tip_after` as the full 40-character sha of the packet branch now, and `outcome`.
-The outcome is `ended` when the packet's agent receipt was committed after
-`tip_before`, and `failed` otherwise, whatever the exit code or the output says.
-Go to step 4.
+The script decides the outcome from the job's record and the seat's own files
+(GAL-D48):
+
+```
+pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Classify -Packet <id> -RunNumber <run> -Branch <branch> -JobStatus '<status>'"
+```
+
+`<status>` is the record's status, or `dead-by-boot`, or `resolved` for a job the
+operator resolved. Write its `outcome` to the run and its `seat_status` to the
+cursor's `seats`. When `spend_risk` is true, the report says that this seat may
+have used paid credits. Then:
+
+| Outcome | What it proves | Next |
+|---|---|---|
+| `ended` | the packet's agent receipt was committed after `tip_before` | step 4, whatever the exit code |
+| `failed` | nothing about the seat | step 4 |
+| `quota`, `billing`, `auth`, `transient` | the seat or its vendor stopped the job, not the packet | save the work, park, go to step 7 |
+
+For the last row there is nothing to review. Save the unfinished files with
+`pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Checkpoint -Packet <id> -RunNumber <run> -Branch <branch>"`
+and write the `checkpoint_ref` it prints to the run. The checkpoint stays in the
+packet's work volume; never push it, merge it or put it on the packet branch. Park
+the packet in `{{SP:8:DEC_QUEUE_PATH}}` with the outcome, the seat, the branch, the
+work volume and the checkpoint, and say that its work is kept. For `billing` and
+`auth`, say that the seat waits for the operator. The next packet uses the next
+seat.
 
 3e. If the status is not terminal, apply 3g first. If the job is not dead by boot
 and elapsed time is less than `{{SP:5:AGENT_TIMEOUT_MS}}` plus
@@ -470,6 +502,20 @@ probe at the start of every tick and cleared if the probe contradicts it. Only
 when the probe is empty and nothing is dispatchable, go to step 9 and write the
 determination fresh.
 
+8a''. **Take a seat before a packet (GAL-D48).** Run `seats.ps1 -Select` as in
+step 2, now that step 3 has written what the last job proved. When it names a seat,
+ask that seat whether it can work:
+`pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Probe -Seat <seat>"`. Write the
+`seat_status` it prints to the cursor, then select again. Stop at the first seat
+that `-Select` names after its own probe said `dispatch: true`: that is the seat of
+this dispatch. When the probe's `result` is `version`, park it once for the operator
+and select again with `-PassOver <profile>`. No seat is probed twice in one tick.
+
+When no seat is left, cut nothing. Go to step 9 with the state that 9a determines
+for a queue that is blocked, and let the first `queued` entry name the `next_reset`
+that `-Select` printed, or say that every seat waits for the operator. The next
+tick asks again.
+
 8b. Take the first dispatchable `queued` entry. If
 `{{SP:1:LOOP_HOME}}/packets/<id>.md` already exists on `{{SP:1:MAIN}}`, an
 attended session wrote it: use it as written. Otherwise write it from
@@ -525,7 +571,7 @@ timeout_ms:  {{SP:5:AGENT_TIMEOUT_MS}}
 args:        see {{SP:1:LOOP_HOME}}/agent-dispatch.md
 ```
 
-`seat-dispatch.ps1` builds the agent's command from the packet, the seat of step 2
+`seat-dispatch.ps1` builds the agent's command from the packet, the seat of 8a''
 and its profile. Never write an agent's arguments yourself. No credential is
 passed: the login is in the seat's own home. A refusal, exit 90 or 93, parks with
 its message (GAL-D46).

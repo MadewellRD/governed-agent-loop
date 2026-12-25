@@ -1356,6 +1356,27 @@ Reasoning:   The cursor lives outside the gate, so under (a) an ungated edit
              the receipt is the only lasting place to say who wrote it, and git
              is asked for the commits because the claim comes from outside git.
 
+### GAL-D48: A seat is used up only when structured evidence says so
+Date:        2026-12-23
+Decider:     Operator (SEATROT, frozen at SG0)
+Origin:      SEATROT, frozen at SG0. Codex exits 1 for every failure and
+             Antigravity exits 3 for both a used-up allowance and its own time
+             limit, so an exit code cannot say why a job ended.
+Question:    What proves a seat is exhausted?
+Options:     (a) The exit code, or the words of the message.
+             (b) Structured evidence, classified by a script.
+Disposition: (b). scripts/seats.ps1 -Classify returns one of ended, quota,
+             billing, auth, transient or failed, checked in that order, with the
+             evidence it used. A quota needs both the vendor's own error code and
+             a full usage window with a reset still to come. The words of a
+             message never count towards it, and anything not proven is failed,
+             which leaves the seat as it was. Each case has a recording from the
+             real CLIs, and a CLI that is not at the recorded version is not
+             dispatched.
+Reasoning:   An agent can print any text, so under (a) a packet about rate limits
+             could switch off a paid seat. A wrong failed costs one review. A
+             wrong quota idles a seat for up to a week without anyone being told.
+
 ### GAL-D53: One locked-down container holds every coding agent
 Date:        2026-12-24
 Decider:     Operator (SEATROT amendment A1)

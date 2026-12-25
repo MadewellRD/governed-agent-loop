@@ -160,6 +160,7 @@ with the swap-point tokens you resolved in step 1:
 | `scripts/prompt-pin.template.ps1` | `scripts/prompt-pin.ps1` |
 | `scripts/seat-container.template.ps1` | `scripts/seat-container.ps1` |
 | `scripts/seat-dispatch.template.ps1` | `scripts/seat-dispatch.ps1`, SWAP 1 and SWAP 2 defaults set to the step 1 values |
+| `scripts/seats.template.ps1` | `scripts/seats.ps1`, SWAP 1, SWAP 3 and SWAP 8 defaults set to the step 1 values |
 | `container/Dockerfile` | `{{SP:1:LOOP_HOME}}/container/Dockerfile` |
 | `container/git-guard.sh` | `{{SP:1:LOOP_HOME}}/container/git-guard.sh` |
 | `container/proxy.js` | `{{SP:1:LOOP_HOME}}/container/proxy.js` |
@@ -175,7 +176,7 @@ with the swap-point tokens you resolved in step 1:
 | (generated) | `{{SP:1:LOOP_HOME}}/prompt-pins.json`, the pin every tick verifies before the mutex |
 | `prompts/*.prompt.md` | not copied into the repo; they become scheduled task prompts |
 
-In both `seat-container.ps1` and `seat-dispatch.ps1`, set the default of `-Project`
+In `seat-container.ps1`, `seat-dispatch.ps1` and `seats.ps1`, set the default of `-Project`
 to one short label for this project, letters, digits and hyphens only. It names
 the work volumes, so two projects on one Docker engine never share one.
 

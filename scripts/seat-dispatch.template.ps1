@@ -15,7 +15,9 @@
             confirms that the image and that seat's home exist on this machine.
     Plan    Prints the full plan for one dispatch as JSON. Runs nothing.
     Run     Builds the same plan and runs it through seat-container, on the
-            packet's work volume. Exits with the agent's exit code.
+            packet's work volume. Exits with the agent's exit code. Keeps the
+            job's output and exit code in this repository's git directory, at
+            gal/jobs/<packet>/<run>, where seats.ps1 -Classify reads them.
 
   Every input is read from git, never from a working copy: the two
   configuration files, their schemas and the prompt from -MainBranch, and the
@@ -47,6 +49,8 @@ param(
     [string] $Seat,
     # The packet branch's tip when the work is dispatched. It holds the packet.
     [string] $DispatchTip,
+    # Run only: this run's number in the cursor's runs. A number is used once.
+    [ValidateRange(1, 9999)] [int] $RunNumber = 1,
 
     # Whether the packet's last reviewed attempt was rejected (SEAT-111).
     [ValidateSet('none', 'rejected')] [string] $PreviousAttempt = 'none',
@@ -292,7 +296,24 @@ if ($Action -ceq 'Plan') { [Console]::Out.WriteLine((ConvertTo-Json -InputObject
 
 $runner = @('seat-container.ps1', 'seat-container.template.ps1') | ForEach-Object { Join-Path -Path $PSScriptRoot -ChildPath $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $runner) { Stop-Dispatch 'seat-container.ps1 is not beside this script' }
+$common = @(& git rev-parse --path-format=absolute --git-common-dir)[0]
+$jobDir = Join-Path -Path $common -ChildPath "gal/jobs/$Packet/$RunNumber"
+if (Test-Path -LiteralPath $jobDir) { Stop-Dispatch "$jobDir exists, so run $RunNumber of $Packet was already dispatched; it is not started twice" }
+$null = New-Item -ItemType Directory -Path $jobDir
+function Write-Record([string] $Name, $Object) { [System.IO.File]::WriteAllText((Join-Path $jobDir $Name), (ConvertTo-Json -InputObject $Object).Replace("`r`n", "`n") + "`n") }
+function Get-Clock { return [datetime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [cultureinfo]::InvariantCulture) }
+Write-Record 'job.json' ([ordered]@{ schema = 'gal-seat-job-v1'; packet = $Packet; run = $RunNumber; seat = $plan.seat; profile = $plan.profile; dispatch_tip = $DispatchTip; started_at = Get-Clock })
 [Console]::Out.WriteLine("seat-dispatch: $Packet on $($plan.seat), $($plan.setting) setting, $($plan.model) at $($plan.effort)")
+$ErrorActionPreference = 'Continue'
+$streams = @{}
+foreach ($name in 'stdout', 'stderr') { $streams[$name] = [System.IO.StreamWriter]::new((Join-Path $jobDir "$name.log"), $false, [Text.UTF8Encoding]::new($false)); $streams[$name].AutoFlush = $true; $streams[$name].NewLine = "`n" }
+# Each line is kept as it comes, so a job that is killed still leaves its trail.
 & $runner -Action Run -Image $plan.image -Project $Project -Packet $Packet -Seat $plan.seat -SeatProfile $plan.profile -Command $plan.command `
-    -TimeoutSeconds $plan.timeout_seconds -Memory $Memory -Pids $Pids -Cpus $Cpus -ContainerDir $ContainerDir
-exit $LASTEXITCODE
+    -TimeoutSeconds $plan.timeout_seconds -Memory $Memory -Pids $Pids -Cpus $Cpus -ContainerDir $ContainerDir 2>&1 | ForEach-Object {
+    if ($_ -is [System.Management.Automation.ErrorRecord]) { $streams.stderr.WriteLine("$_"); [Console]::Error.WriteLine("$_") }
+    else { $streams.stdout.WriteLine("$_"); [Console]::Out.WriteLine("$_") }
+}
+$code = $LASTEXITCODE
+foreach ($s in $streams.Values) { $s.Dispose() }
+Write-Record 'result.json' ([ordered]@{ exit_code = $code; ended_at = Get-Clock })
+exit $code

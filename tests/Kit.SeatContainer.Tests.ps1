@@ -78,7 +78,7 @@ Describe 'Seat container arguments (GAL-D53)' {
   It 'gives the agent exactly the settings of the dispatch fixture (SEAT-091, SEAT-092)' {
     $i = [Array]::IndexOf($agent, $digest)
     $i | Should -BeGreaterThan 0
-    $head = ($agent[0..($i - 1)] -join ' ') -replace 'gal-demo-agent-PKT-001-[0-9a-f]{8}', 'NAME' -replace 'gal-demo-codex-[0-9a-f]{8}-net', 'NET'
+    $head = ($agent[0..($i - 1)] -join ' ') -replace 'gal-seat-codex-a-lock', 'NAME' -replace 'gal-demo-codex-[0-9a-f]{8}-net', 'NET'
     $head | Should -BeExactly ('run --rm --init --read-only --name NAME --label gal.project=demo --label gal.kind=agent --label gal.packet=PKT-001 ' +
       '--pull never --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 --memory 4g --memory-swap 4g --pids-limit 512 --cpus 4 ' +
       '--tmpfs /tmp:rw,nosuid,nodev,size=4g --network NET --mount type=volume,src=gal-demo-work-PKT-001,dst=/work --mount type=volume,src=gal-seat-codex-a,dst=/seat ' +
@@ -87,6 +87,29 @@ Describe 'Seat container arguments (GAL-D53)' {
       '--env HTTPS_PROXY=http://galproxy:3128 --env https_proxy=http://galproxy:3128 --env HTTP_PROXY=http://galproxy:3128 --env http_proxy=http://galproxy:3128 ' +
       '--env NO_PROXY=127.0.0.1,localhost --env no_proxy=127.0.0.1,localhost')
     $agent[($i + 1)..($agent.Count - 1)] -join '|' | Should -BeExactly 'timeout|--kill-after=30|14400|tool|an argument'
+  }
+
+  It 'names every container on a seat home after the seat, so one runs at a time (SEAT-013)' {
+    $probe = Get-DriverArg 'probe'
+    foreach ($argv in $agent, $probe) {
+      $argv[[Array]::IndexOf($argv, '--name') + 1] | Should -BeExactly 'gal-seat-codex-a-lock'
+    }
+    foreach ($k in 'agent', 'probe') {
+      $argv = [string[]]$(if ($k -ceq 'agent') { $agent } else { $probe })
+      $argv = [string[]]$argv.Clone()
+      $argv[[Array]::IndexOf($argv, '--name') + 1] = 'gal-seat-codex-a-other'
+      $r = Test-DriverArg $k $argv
+      $r.Exit | Should -Be 90
+      $r.Out | Should -Match 'SEAT-013'
+    }
+  }
+
+  It 'gives a probe the seat home and no work volume' {
+    $probe = Get-DriverArg 'probe'
+    @($probe | Where-Object { $_ -clike 'type=*' }) -join '|' | Should -BeExactly 'type=volume,src=gal-seat-codex-a,dst=/seat'
+    (Test-DriverArg 'probe' $probe).Exit | Should -Be 0
+    $more = [string[]]@(@('run', '--mount', 'type=volume,src=gal-demo-work-PKT-001,dst=/work') + $probe[1..($probe.Count - 1)])
+    (Test-DriverArg 'probe' $more).Exit | Should -Be 90
   }
 
   It 'passes its own check (control for the refusals below)' {

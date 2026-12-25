@@ -37,14 +37,16 @@ args:
   -NoProfile
   -Command
   "& ./scripts/seat-dispatch.ps1 -Action Run -Packet PKT-{{NNN}} -Seat <seat>
-     -DispatchTip <tip> -JobTimeoutMs {{SP:5:AGENT_TIMEOUT_MS}}
+     -DispatchTip <tip> -RunNumber <run> -JobTimeoutMs {{SP:5:AGENT_TIMEOUT_MS}}
      -PreviousAttempt <none or rejected>"
 ```
 
 `seat-dispatch.ps1` builds the agent's command from the packet, the seat and the
 profile, and runs it through `seat-container.ps1` (GAL-D53). The supervisor never
 writes an agent's arguments itself. `-Action Plan` prints the same plan without
-running it.
+running it. `<run>` is the number this run gets in the cursor's `runs`. The job's
+output is kept under that number for `seats.ps1 -Classify`, and a number that was
+used once is refused, so one run never starts twice.
 
 **Working directory is a detached worktree.** The agent never sees it. It works
 on the packet's volume, which `seat-container.ps1 -Action Provision` clones from

@@ -179,6 +179,7 @@ queue is append-only intake and closure lives only in the ledger.
 | `protocol/agent-profiles.json` | How each agent vendor is launched, restricted and read. Same fields for every vendor (GAL-D46). |
 | `protocol/seats.schema.json` | The seat pool: which logins the loop may use, in what order, at which model and effort. |
 | `scripts/seat-dispatch.template.ps1` | Builds the exact agent command from the packet, the seat and its profile, and refuses unsafe settings. |
+| `scripts/seats.template.ps1` | Says what an ended job proves about its seat, which seat comes next and whether it can work now, and saves unfinished work (GAL-D48). |
 | `scripts/seat-container.template.ps1` | Runs that command in a locked-down container and brings the commits back (GAL-D53). |
 | `protocol/status-snapshot.schema.json` | The snapshot contract the page renders and the validator enforces. |
 | `status/build-status.template.html` | The build-status page: fixed renderer over the snapshot, investor first. The status task republishes it with a new snapshot beside it; it never writes HTML. |

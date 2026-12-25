@@ -242,6 +242,11 @@ The supervisor's receipt also says who wrote the packet. It lists every agent ru
 with its seat, model and commits, and the gate fails on a commit that belongs to
 no run and is not the supervisor's own (GAL-D47).
 
+When a job stops because its seat ran out, a script says so from the vendor's own
+error code and usage windows, never from the words of a message (GAL-D48). The seat
+then rests until its reset, and a job that failed for any other reason leaves the
+seat alone.
+
 ### 7.2 Why the agent's receipt is a claim
 
 The agent runs its gate, gets green, writes a receipt, and then commits the receipt

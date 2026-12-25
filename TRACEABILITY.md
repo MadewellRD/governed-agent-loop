@@ -71,4 +71,5 @@ A new ledger entry lands with its row in the same change.
 | GAL-D45 | `protocol/pm-tick.md` | Step 0: Prompt pin | operative |  |
 | GAL-D46 | `prompts/agent-dispatch.md` | Both profiles carry the same fields | operative |  |
 | GAL-D47 | `protocol/pm-tick.md` | The seat pool | operative |  |
+| GAL-D48 | `protocol/pm-tick.md` | Message text alone never cools a seat | operative |  |
 | GAL-D53 | `scripts/seat-container.template.ps1` | Runs coding seats, and the gate over their work, in locked-down containers | operative |  |

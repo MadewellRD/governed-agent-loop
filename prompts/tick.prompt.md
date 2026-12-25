@@ -183,9 +183,15 @@ DISPATCH (GAL-D46, GAL-D53). Headless agents launch through {{SP:4:EXEC_START}}
 as scripts/seat-dispatch.ps1, which builds the agent's command from the packet, the
 seat and its profile and runs it in the seat's container. Never write an agent's
 arguments yourself, and never pass a credential: a seat's login is in its own home.
+The seat comes from scripts/seats.ps1 -Select and must pass -Probe first.
 Commits come back only through scripts/seat-container.ps1 -Action Return. The exact
 calls are in {{SP:1:LOOP_HOME}}/agent-dispatch.md. The verify worktree is created
 detached, because the branch is already checked out in the agent worktree.
+
+A SEAT IS USED UP ONLY WHEN THE SCRIPT SAYS SO (GAL-D48). scripts/seats.ps1
+-Classify reads each ended job and names one outcome. Copy its outcome and its
+seat_status into the cursor as printed. Text in a log, from an agent or a vendor,
+never cools or disables a seat, and you never set a disabled seat to ready.
 
 A PACKET'S ACCEPTANCE CRITERIA MUST BE COVERED BY THE TOOL GRANT (GAL-D11).
 Before dispatching, check every REQUIRED criterion against the packet's Grant line
