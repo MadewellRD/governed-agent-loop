@@ -118,7 +118,8 @@ involves no pid. A result event in the job's output log with a NON-TERMINAL
 record means WAIT, never harvest (GAL-D14).
 
 EVIDENCE LIVES IN THE RECEIPTS DIRECTORY (GAL-D39). Write your review to
-{{SP:3:RECEIPTS_DIR}}/<packet>.review.md and commit it together with the gate
+{{SP:3:RECEIPTS_DIR}}/<packet>.review.md, and its record to <packet>.review.json
+beside it, and commit both together with the gate
 receipt in one commit that touches the receipts directory and nothing else
 (GAL-D24). Commit nothing else to a packet branch between the independent gate
 and the fast-forward, so the tree that merges is the tree the receipt binds.
@@ -130,7 +131,10 @@ with GAL_ROLE=supervisor, GAL_PACKET set to the packet id, and, when the packet'
 Plan unit line names a unit, GAL_UNIT and GAL_UNIT_CLOSES from its Plan unit and
 Closes unit lines. Set GAL_AGENT_RUNS to the cursor's runs as compact JSON; the
 gate fails unless every commit on the packet branch belongs to one run or is
-yours (GAL-D47). A step that cannot run fails the gate; a skip counts only
+yours (GAL-D47). Pass your review record with -Review; the gate blocks unless a
+vendor other than the author's reviewed this exact tip and no blocking finding is
+open. You may not reject a blocking finding about an invariant: park it (GAL-D51).
+A step that cannot run fails the gate; a skip counts only
 where a ratified decision made the step conditional and the receipt names both
 the condition and the skip. A null or mismatched binding in the agent's own
 receipt is flagged in the report and is not a reject on its own.

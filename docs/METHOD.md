@@ -290,6 +290,13 @@ reasons. "Looks good" is not a verdict. The review is written into the receipts
 directory and committed with the gate receipt in one commit that touches nothing
 else, so writing it never changes the tree the receipt binds (GAL-D39).
 
+The reviewer must come from a different vendor than the author, because two runs of
+one vendor's models can miss the same things. The supervisor writes its findings
+as a record the gate can read, with a disposition for each, and the gate blocks when
+the record is missing, names another tip, comes from the author's vendor or leaves a
+blocking finding open (GAL-D51). A blocking finding about an invariant is the
+operator's to reject, never the supervisor's.
+
 When a gate is red and two explanations are on the table, the experiment to run is
 the one whose outcome differs between them. The reference re-ran a failing test in
 isolation, carefully, and learned nothing, because a pass under enforced isolation

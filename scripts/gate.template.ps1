@@ -29,6 +29,11 @@
   supervisor's gate on a packet requires it and fails closed unless every commit
   the packet adds to the integration branch belongs to one run, under that run's
   seat name, or is the supervisor's own.
+  GAL_REVIEWS is the packet's reviews, as a JSON array of review.schema.json
+  records (GAL-D51). The supervisor's gate on a packet requires it: the blocking
+  step cross-vendor-review fails unless every vendor that wrote part of the
+  packet was reviewed at this tip by a different vendor, and no blocking finding
+  is still open. In every other gate the step does not apply, and says so.
   GAL_IDENTITY and GAL_JOB_ID are recorded when set.
 
   Binding rule (normative, see protocol/gate-receipt.schema.json $comment):
@@ -57,6 +62,14 @@ param(
     # The supervisor's commit identity, "Name <email>". Commits under it are
     # bookkeeping and need no agent run.
     [string] $SupervisorIdentity = '{{PM_IDENTITY}}',
+
+    # Where the supervisor may commit on a packet branch, besides the receipts
+    # directory: exact paths, or folders ending in a slash. A supervisor commit
+    # outside them is packet work, so its vendor needs a review too (GAL-D51).
+    [string[]] $SupervisorPaths = @('{{SP:1:LOOP_HOME}}/', '{{AGENT_RULES_FILE}}', '{{PROJECT_STATE_FILE}}', '{{SP:8:LEDGER_PATH}}'),
+
+    # The vendor of the model that acts as supervisor.
+    [string] $SupervisorVendor = 'anthropic',
 
     # Report a dirty working tree as a precondition failure (fail closed) or
     # merely record it. The reference fails closed.
@@ -296,9 +309,14 @@ function Read-CommitRange {
     }
 }
 
+# Which vendor's models a profile runs.
+$vendorOf = @{ codex = 'openai'; antigravity = 'google' }
+
+# Returns the vendors that wrote part of the packet, sorted.
 function Assert-AgentRunCover {
     param([object[]] $Runs, [string] $Main, [string] $Supervisor, [string] $Head)
     $owner = @{}
+    $writers = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($run in $Runs) {
         & git merge-base --is-ancestor $run.tip_before $run.tip_after 2>$null
         if ($LASTEXITCODE -ne 0) { throw "run $($run.run): tip_after does not descend from tip_before in this repository" }
@@ -309,23 +327,110 @@ function Assert-AgentRunCover {
             $owner[$c.Sha] = $run
         }
         $run['commits'] = [string[]]@($commits | ForEach-Object { $_.Sha })
+        if ($commits.Count -gt 0) { $null = $writers.Add($vendorOf[$run.profile]) }
     }
     $base = & git rev-parse --verify --quiet "refs/heads/$Main^{commit}" 2>$null
     if ($LASTEXITCODE -ne 0) { throw "the integration branch $Main is not in this repository" }
     foreach ($c in @(Read-CommitRange $base $Head)) {
-        if ($owner.ContainsKey($c.Sha) -or $c.Identity -ceq $Supervisor) { continue }
+        if ($owner.ContainsKey($c.Sha)) { continue }
+        if ($c.Identity -ceq $Supervisor) {
+            $touched = (@(& git show -m --no-renames --format= --name-only -z $c.Sha) -join "`n").Split([char]0) | Where-Object { $_ }
+            if ($LASTEXITCODE -ne 0) { throw "git cannot read commit $($c.Sha)" }
+            foreach ($path in $touched) {
+                if (-not (Test-SupervisorPath $path)) { $null = $writers.Add($SupervisorVendor); break }
+            }
+            continue
+        }
         $sources = @(foreach ($line in @(& git show -s '--format=%B' $c.Sha)) { if ($line -cmatch '^\(cherry picked from commit ([0-9a-f]{40})\)$') { $Matches[1] } })
         if ($sources.Where({ $owner.ContainsKey($_) -and $c.Name -ceq "GAL agent ($($owner[$_].seat))" }).Count -gt 0) { continue }
         throw "commit $($c.Sha) belongs to no run and is not the supervisor's"
     }
+    return [string[]]@($writers)
+}
+
+function Test-SupervisorPath {
+    param([string] $Path)
+    foreach ($allowed in @($receiptsDirNorm) + $SupervisorPaths) {
+        if ($Path -ceq $allowed) { return $true }
+        if ($allowed.EndsWith('/') -and $Path.StartsWith($allowed, [System.StringComparison]::Ordinal)) { return $true }
+    }
+    return $false
+}
+
+# The reviews of the packet (GAL-D51), as protocol/review.schema.json describes.
+# Every field is checked here, because the schema file need not be in the tree.
+function Read-Review {
+    param([string] $Text, [string] $Packet)
+    if ([string]::IsNullOrWhiteSpace($Text)) { throw 'no review was given in GAL_REVIEWS' }
+    try { $parsed = ConvertFrom-Json -InputObject $Text -NoEnumerate } catch { throw 'GAL_REVIEWS is not JSON' }
+    if ($parsed -isnot [array]) { throw 'GAL_REVIEWS is not a JSON array' }
+    if ($parsed.Count -eq 0) { throw 'no review was given in GAL_REVIEWS' }
+    $read = {
+        param($From, [string] $Field, [string] $Pattern, [string] $What)
+        $value = if ($From -is [pscustomobject] -and @($From.PSObject.Properties.Name) -ccontains $Field) { $From.$Field } else { $null }
+        if ($value -isnot [string] -or $value -cnotmatch $Pattern) { throw "$What has no valid $Field" }
+        $value
+    }
+    $number = 0
+    foreach ($entry in $parsed) {
+        $number++
+        $what = "review $number"
+        $null = & $read $entry 'schema' '^gal-review-v1$' $what
+        $named = & $read $entry 'packet' '\S' $what
+        if ($named -cne $Packet) { throw "$what is of packet $named" }
+        $reviewer = if (@($entry.PSObject.Properties.Name) -ccontains 'reviewer') { $entry.reviewer } else { $null }
+        $review = [ordered]@{
+            vendor = & $read $reviewer 'vendor' '^(anthropic|openai|google)$' "$what reviewer"
+            seat   = & $read $reviewer 'seat' '^(pm|(codex|gemini)-[a-z])$' "$what reviewer"
+            model  = & $read $reviewer 'model' '^[a-z0-9][a-z0-9.-]*$' "$what reviewer"
+            tip    = & $read $entry 'tip' '^[0-9a-f]{40}$' $what
+        }
+        $seatVendor = switch -Regex -CaseSensitive ($review.seat) { '^codex-' { 'openai' } '^gemini-' { 'google' } default { $SupervisorVendor } }
+        if ($review.vendor -cne $seatVendor) { throw "$what names seat $($review.seat) and vendor $($review.vendor), which do not match" }
+        if (@($entry.PSObject.Properties.Name) -cnotcontains 'findings' -or $entry.findings -isnot [array]) { throw "$what has no list of findings" }
+        $review['findings'] = @($entry.findings).Count
+        $review['blocking'] = 0
+        $review['open'] = [System.Collections.Generic.List[string]]::new()
+        $n = 0
+        foreach ($f in $entry.findings) {
+            $n++
+            $which = "$what finding $n"
+            $severity = & $read $f 'severity' '^(blocking|advisory)$' $which
+            $null = & $read $f 'location' '\S' $which
+            $null = & $read $f 'reason' '\S' $which
+            $disposition = & $read $f 'disposition' '^(open|fixed|rejected|parked)$' $which
+            $fields = @($f.PSObject.Properties.Name)
+            if ($fields -cnotcontains 'invariant' -or $f.invariant -isnot [bool]) { throw "$which does not say whether it is about an invariant" }
+            if ($disposition -ceq 'rejected') { $null = & $read $f 'disposition_reason' '\S' "$which is rejected and" }
+            if ($severity -ceq 'blocking') { $review['blocking']++ }
+            if ($disposition -ceq 'open') { $review['open'].Add("$which has no disposition") }
+            elseif ($severity -ceq 'blocking' -and $disposition -ceq 'parked') { $review['open'].Add("$which is blocking and waits for the operator") }
+            elseif ($severity -ceq 'blocking' -and $disposition -ceq 'rejected' -and $f.invariant) { $review['open'].Add("$which is blocking and about an invariant, so only the operator may reject it") }
+        }
+        $review
+    }
+}
+
+function Assert-ReviewCover {
+    param([object[]] $Reviews, [string[]] $Writers, [string] $Head)
+    $number = 0
+    foreach ($r in $Reviews) {
+        $number++
+        if ($r.tip -cne $Head) { throw "review $number is of tip $($r.tip), not $Head" }
+        if ($r.open.Count -gt 0) { throw $r.open[0] }
+    }
+    foreach ($w in $Writers) {
+        if (@($Reviews | Where-Object { $_.vendor -cne $w }).Count -eq 0) { throw "work by $w was reviewed only by $w itself" }
+    }
 }
 
 $agentRuns = $null
+$writtenBy = $null
 $agentRunsProblem = $null
 if ($galRole -ceq 'supervisor' -and $env:GAL_PACKET) {
     try {
         $declaredRuns = @(Read-AgentRun $env:GAL_AGENT_RUNS)
-        Assert-AgentRunCover -Runs $declaredRuns -Main $MainBranch -Supervisor $SupervisorIdentity -Head $headAtStart
+        $writtenBy = [string[]]@(Assert-AgentRunCover -Runs $declaredRuns -Main $MainBranch -Supervisor $SupervisorIdentity -Head $headAtStart)
         $agentRuns = $declaredRuns
     } catch {
         $agentRunsProblem = $_.Exception.Message
@@ -463,6 +568,33 @@ if ($allPreconditionsHeld) {
     }
 }
 
+# Cross-vendor review (GAL-D51). Built in and last, so that no step registry can
+# leave it out. A review is the supervisor's evidence, so the step applies only to
+# the supervisor's gate on a packet. Elsewhere the receipt names the condition and
+# the skip, as GAL-D20 asks.
+$reviews = $null
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+$note = $null
+$passed = $false
+if ($galRole -cne 'supervisor' -or -not $env:GAL_PACKET) {
+    $passed = $true
+    $note = "not applicable (GAL-D51): only the supervisor's gate on a packet needs a review; this is $(if (-not $env:GAL_PACKET) { 'a gate outside a packet' } else { "the gate of role '$galRole'" })"
+} elseif (-not $allPreconditionsHeld) {
+    $note = 'not run: precondition failed'
+} else {
+    try {
+        $given = @(Read-Review $env:GAL_REVIEWS $env:GAL_PACKET)
+        $reviews = @($given | ForEach-Object { [ordered]@{ vendor = $_.vendor; seat = $_.seat; model = $_.model; tip = $_.tip; findings = $_.findings; blocking = $_.blocking } })
+        Assert-ReviewCover -Reviews $given -Writers $writtenBy -Head $headAtStart
+        $passed = $true
+    } catch {
+        $note = $_.Exception.Message
+    }
+}
+$result = [ordered]@{ name = 'cross-vendor-review'; blocking = $true; passed = $passed; exit_code = $null; duration_ms = [int]$sw.ElapsedMilliseconds }
+if ($note) { $result['note'] = $note }
+$stepResults += $result
+
 # ---------------------------------------------------------------------------
 # 5. Stability: HEAD must not have moved, the staged manifest must not have
 #    changed, and the working tree must still be clean at the end, or the
@@ -493,6 +625,8 @@ $receipt = [ordered]@{
     closes_unit          = $closesUnitField
     agent_runs           = $agentRuns
     agent_runs_problem   = $agentRunsProblem
+    written_by           = $writtenBy
+    reviews              = $reviews
     timestamp_utc        = (NowZ)
     head_commit_at_gen   = $headAtStart
     git_head_at_start    = $headAtStart

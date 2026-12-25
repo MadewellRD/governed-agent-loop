@@ -74,4 +74,5 @@ A new ledger entry lands with its row in the same change.
 | GAL-D48 | `protocol/pm-tick.md` | Message text alone never cools a seat | operative |  |
 | GAL-D49 | `protocol/pm-tick.md` | Checkpoint before failover | operative |  |
 | GAL-D50 | `prompts/gatekeeper.prompt.md` | wake_at has passed or cannot be read | operative |  |
+| GAL-D51 | `scripts/gate.template.ps1` | cross-vendor-review | operative |  |
 | GAL-D53 | `scripts/seat-container.template.ps1` | Runs coding seats, and the gate over their work, in locked-down containers | operative |  |

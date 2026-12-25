@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gal-review-v1",
+  "title": "GAL review",
+  "description": "One reviewer's findings on one tip of one packet (GAL-D51). The supervisor writes it at step 4 to the receipts directory as <packet>.review.json, beside the prose in <packet>.review.md. The gate step cross-vendor-review reads it, and 6a commits it with the gate receipt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "packet", "reviewer", "tip", "reviewed_at", "findings"],
+  "properties": {
+    "schema": { "const": "gal-review-v1" },
+    "packet": { "type": "string", "pattern": "\\S", "description": "The packet id, e.g. PKT-012." },
+    "reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vendor", "seat", "model"],
+      "properties": {
+        "vendor": { "enum": ["anthropic", "google", "openai"], "description": "Whose model reviewed. It never covers work by the same vendor." },
+        "seat": { "type": "string", "pattern": "^(pm|(codex|gemini)-[a-z])$", "description": "pm for the supervisor, or a seat id from seats.json." },
+        "model": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$", "description": "The exact model name that did the review." }
+      }
+    },
+    "tip": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "The full sha that was read. A review of any other tip counts for nothing." },
+    "reviewed_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" }, "description": "Empty when nothing was found." }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "location", "reason", "invariant", "disposition"],
+      "properties": {
+        "severity": { "enum": ["blocking", "advisory"] },
+        "location": { "type": "string", "pattern": "\\S", "description": "File and line, or the part of the packet it is about." },
+        "reason": { "type": "string", "pattern": "\\S" },
+        "invariant": { "type": "boolean", "description": "True when it is about one of the product invariants. The supervisor cannot reject such a finding when it is blocking." },
+        "disposition": { "enum": ["open", "fixed", "rejected", "parked"], "description": "fixed: this tip no longer has the problem. rejected: the finding is wrong. parked: it waits for the operator. A blocking finding that is open or parked fails the gate." },
+        "disposition_reason": { "type": "string", "pattern": "\\S" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "disposition": { "const": "rejected" } } },
+          "then": { "required": ["disposition_reason"] }
+        },
+        {
+          "if": { "properties": { "severity": { "const": "blocking" }, "invariant": { "const": true } } },
+          "then": { "properties": { "disposition": { "enum": ["open", "fixed", "parked"] } } }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "schema": "gal-review-v1",
+      "packet": "PKT-008",
+      "reviewer": { "vendor": "anthropic", "seat": "pm", "model": "claude-opus-5-6" },
+      "tip": "638a21a0f2c7d1e4b9a35c8d7e6f1a2b3c4d5e6f",
+      "reviewed_at": "2026-10-20T20:11:09Z",
+      "findings": [
+        { "severity": "blocking", "location": "src/ledger.rs:88", "reason": "A retry can write the same entry twice.", "invariant": true, "disposition": "fixed", "disposition_reason": "Commit 638a21a0 adds the key check, and its test fails without it." },
+        { "severity": "advisory", "location": "src/ledger.rs:12", "reason": "The helper is only used once.", "invariant": false, "disposition": "rejected", "disposition_reason": "The next packet uses it." }
+      ]
+    }
+  ]
+}

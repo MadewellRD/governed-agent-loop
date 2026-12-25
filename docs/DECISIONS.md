@@ -1418,6 +1418,30 @@ Reasoning:   A sleeping process dies on a reboot and nothing notices. A field in
              about an hour of its reset. A vendor can move a reset, so the time
              is a hint and the probe is the answer.
 
+### GAL-D51: Work is reviewed by a different vendor, and the gate checks it
+Date:        2026-12-23
+Decider:     Operator (SEATROT, frozen at SG0)
+Origin:      SEATROT, frozen at SG0. With several vendors writing code, a review
+             that no script checks could be skipped or written by the author's
+             own vendor, and nothing would show it.
+Question:    Who may review an agent's work?
+Options:     (a) Anyone, and the review is advice.
+             (b) A different vendor, as a blocking gate step.
+Disposition: (b). The review is a record of findings on one tip, and the gate's
+             built-in step cross-vendor-review reads it. The step fails when a
+             vendor that wrote part of the packet has no review by another
+             vendor, when a review names another tip, and when a blocking finding
+             is open or parked. The supervisor gives every finding a disposition
+             but cannot reject a blocking one about an invariant. In a gate that
+             is not the supervisor's gate on a packet the step does not apply, and
+             the receipt names that condition and the skip (GAL-D20). Under
+             amendment A2 the supervisor reviews all packet work, since it writes
+             none.
+Reasoning:   Advice is skipped when time or seats are short, which is when
+             mistakes are likely. One vendor's models may share blind spots, so a
+             second run of the same vendor is weaker evidence than another
+             vendor's first.
+
 ### GAL-D53: One locked-down container holds every coding agent
 Date:        2026-12-24
 Decider:     Operator (SEATROT amendment A1)

@@ -206,7 +206,7 @@ A script classifies each terminal job from structured evidence. The supervisor n
 
 ## 5. Proposed ledger entries
 
-Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets, as in GAL-D(51), because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
+Seven new entries carry these rules into the kit. Until its entry is in `docs/DECISIONS.md`, a proposed id is written with its number in brackets, as in GAL-D(52), because `kit-check.ps1` rejects a citation of an entry that does not exist. The item that lands an entry removes the brackets. Each has Decider “Operator” and Origin “SEATROT, frozen at SG0”, and lands in the kit’s seven-field format with the item that makes it operative.
 
 | Id | Question | Disposition | Rejected, and why |
 | --- | --- | --- | --- |
@@ -215,7 +215,7 @@ Seven new entries carry these rules into the kit. Until its entry is in `docs/DE
 | GAL-D48 | What proves a seat is exhausted? | Structured evidence, classified by a script. Prose never counts and unknown means failed. | Exit code or message matching: every failure exits 1, and an agent can print any text. |
 | GAL-D49 | What happens to unfinished work at exhaustion? | A local checkpoint commit, then the next seat continues in the same worktree. `attempt` does not rise. | Restarting the packet: it pays twice. Committing to the packet branch: scratch files would reach main. |
 | GAL-D50 | How does a cooling seat come back? | `wake_at` in the cursor, read by the gatekeeper, then a probe. Amends GAL-D34 and GAL-D40. | A sleeping process: it dies on reboot and nothing notices. |
-| GAL-D(51) | Who may review an agent’s work? | A different vendor, as a blocking gate step. No reviewer means wait. | Advisory review: it would be skipped when seats are short, which is when mistakes are likely. |
+| GAL-D51 | Who may review an agent’s work? | A different vendor, as a blocking gate step. No reviewer means wait. | Advisory review: it would be skipped when seats are short, which is when mistakes are likely. |
 | GAL-D(52) | When may a pool hold two seats of one vendor? | When the target’s operator records that the seats are their own and the vendor permits it. | Leaving it unsaid: the kit is public, and adopters would inherit an account risk unknowingly. |
 
 ### TRACEABILITY rows
@@ -229,7 +229,7 @@ Each anchor is text the artifact must contain word for word.
 | GAL-D48 | `protocol/pm-tick.md` | Message text alone never cools a seat | operative |
 | GAL-D49 | `protocol/pm-tick.md` | Checkpoint before failover | operative |
 | GAL-D50 | `prompts/gatekeeper.prompt.md` | wake_at has passed or cannot be read | operative |
-| GAL-D(51) | `scripts/gate.template.ps1` | cross-vendor-review | operative |
+| GAL-D51 | `scripts/gate.template.ps1` | cross-vendor-review | operative |
 | GAL-D(52) | `skill/governed-agent-loop-setup/SKILL.md` | each seat is the operator’s own | operative |
 
 ## 6. Work items and gates
@@ -258,7 +258,7 @@ Freezing the spec ratifies GAL-D46 to GAL-D(52) as worded in section 5. Pull req
 | S03 | `kit/s03-seat-state` | Cursor and receipt schemas, `GAL_AGENT_RUNS` in the gate, commit identity, GAL-D47 | 020 to 022, 060 to 062 | S02 |
 | S04 | `kit/s04-seats-script` | `scripts/seats.ps1` with classify, probe, select and checkpoint, plus fixtures, GAL-D48 | 013, 015, 016, 023, 024, 030 to 034, 040, 042 | S03 |
 | S05 | `kit/s05-failover` | `pm-tick.md`, tick prompt and gatekeeper changes, `seat-wait`, GAL-D49 and GAL-D50 | 041, 043 to 047, 050 to 055 | S04 |
-| S06 | `kit/s06-cross-review` | Review schema, Codex reviewer dispatch, blocking gate step, GAL-D(51) | 070 to 075 | S05 |
+| S06 | `kit/s06-cross-review` | Review schema, Codex reviewer dispatch, blocking gate step, GAL-D51 | 070 to 075 | S05 |
 | S07 | `kit/s07-seat-status` | Seat panel in the snapshot, its schema and the page | 063 | S03 |
 | S08 | `kit/s08-setup` | Skill, `setup-loop`, quickstart, `AGENTS.md` generation, GAL-D(52) | 002, 011, 012, 015 | S06, S07 |
 | S09 | Pilot repo | Rotation drill on `gal-pilot`, with Codex as the first coding seat | 044 and end to end | SG3 |
@@ -314,7 +314,7 @@ Four more ideas are already in the requirements, and four are left out of this v
 - **PM exhaustion.** The supervisor, gatekeeper and cloud watchdog run on one Claude account. If it runs out, the loop pauses until the reset. Work is safe, but nothing rotates.
 - **Real exhaustion evidence.** Fixtures come from a mock until a real seat runs out. If the real shape differs, the classifier disables the seat or reports `failed`; it does not guess a reset time.
 - **Codex session files.** F3 relies on an undocumented format. SEAT-033 contains the risk by pinning the version.
-- **Claude-only installs.** With no second vendor there is no cross-vendor reviewer for Claude work. Such an install needs its own ledger entry waiving GAL-D(51).
+- **Claude-only installs.** With no second vendor there is no cross-vendor reviewer for Claude work. Such an install needs its own ledger entry waiving GAL-D51.
 - **Vendor terms.** I read copies of the public terms, not the operator’s own agreements. Freezing the spec does not settle SG0-D1: a second seat from the same vendor stays off until the operator records that confirmation.
 
 ## 9. Sources

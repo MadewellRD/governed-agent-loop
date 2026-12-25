@@ -38,8 +38,9 @@
                checks that it descends from -DispatchTip, then moves -Branch.
                Any failure leaves the branch where it was.
     Gate       Clones -Branch at -DispatchTip, and -MainBranch beside it, into a
-               fresh volume and runs -Command there with no network and no seat home. New receipts
-               are copied to -ReceiptOut. Exits with the command's exit code.
+               fresh volume and runs -Command there with no network and no seat home.
+               The files named in -Review reach it as GAL_REVIEWS (GAL-D51). New
+               receipts are copied to -ReceiptOut. Exits with the command's exit code.
     Args       Prints the docker arguments of one -Kind as JSON. Runs nothing.
     Check      Validates a JSON argument list (-ArgsPath) for one -Kind.
 
@@ -105,6 +106,8 @@ param(
     # SWAP 3: receipts directory, repo-relative.
     [string] $ReceiptsDir = 'docs/gate-receipts',
     [string] $ReceiptOut,
+    # Gate only: the review records of the packet, one JSON file per reviewer.
+    [string[]] $Review,
 
     [string] $BundlePath,
     [ValidateRange(1, 4096)] [int] $MaxBundleMB = 512,
@@ -263,7 +266,7 @@ function New-ContainerArg([string] $ForKind, [string] $Volume, [string] $GitDir,
     } elseif ($ForKind -ceq 'gate') {
         # The gate is not an agent, so it gets the real git ahead of the guard.
         & $add '--env' 'HOME=/tmp' '--env' 'PATH=/usr/bin:/usr/local/bin:/usr/sbin:/usr/local/sbin:/bin:/sbin'
-        foreach ($v in 'GAL_ROLE', 'GAL_PACKET', 'GAL_UNIT', 'GAL_UNIT_CLOSES', 'GAL_AGENT_RUNS', 'GAL_IDENTITY', 'GAL_JOB_ID') {
+        foreach ($v in 'GAL_ROLE', 'GAL_PACKET', 'GAL_UNIT', 'GAL_UNIT_CLOSES', 'GAL_AGENT_RUNS', 'GAL_REVIEWS', 'GAL_IDENTITY', 'GAL_JOB_ID') {
             $value = [Environment]::GetEnvironmentVariable($v)
             if ($value) { & $add '--env' "$v=$value" }
         }
@@ -491,6 +494,22 @@ function Import-Bundle([string] $Path) {
     Write-Line "returned $count commit(s); '$Branch' is at $tip"
 }
 
+# The gate reads the reviews from its environment, because they are not committed
+# until it has passed (GAL-D39). A Windows command line holds 32,767 characters,
+# and the runs of the packet need room beside them.
+function Read-ReviewFile([string[]] $Path) {
+    $records = foreach ($p in $Path) {
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { Stop-Seat $ExitRefused "-Review names no file: $p" }
+        try { $node = [System.Text.Json.Nodes.JsonNode]::Parse([System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $p).ProviderPath)) } catch { Stop-Seat $ExitRefused "review $p is not JSON" }
+        if ($node -isnot [System.Text.Json.Nodes.JsonObject]) { Stop-Seat $ExitRefused "review $p is not a JSON object" }
+        # One line, with everything outside ASCII escaped.
+        $node.ToJsonString()
+    }
+    $text = "[$(@($records) -join ',')]"
+    if ($text.Length -gt 16000) { Stop-Seat $ExitRefused "the reviews hold $($text.Length) characters and the limit is 16000; keep the long prose in the .md review" }
+    return $text
+}
+
 # ---------------------------------------------------------------------------
 # Actions.
 # ---------------------------------------------------------------------------
@@ -519,6 +538,7 @@ if ($needsSeat) { Assert-Name 'Seat' $Seat }
 if ($Action -cin 'Run', 'Probe', 'Gate' -and @($Command).Where({ $_ }).Count -eq 0) { Stop-Seat $ExitRefused "-Command is required for $Action" }
 $workVolume = "gal-$Project-work-$Packet"
 
+if ($Review) { $env:GAL_REVIEWS = Read-ReviewFile $Review }
 if ($Action -ceq 'Args') {
     $gitDir = if ($Kind -ceq 'git') { Get-HostGitDir } else { '' }
     $argv = New-ContainerArg $Kind $workVolume $gitDir @($Command)
