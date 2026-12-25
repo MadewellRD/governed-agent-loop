@@ -40,12 +40,13 @@ PROMPT PIN, BEFORE THE MUTEX (GAL-D45). The last line of this prompt is
 `PROMPT PIN: ` followed by 64 hex characters. Before anything else, run
 `pwsh -NoProfile -Command "& ./scripts/prompt-pin.ps1 -Verify"` through
 {{SP:4:EXEC_START}} in {{SP:1:REPO_ROOT}}. It reads the pinned prompt and the
-pins file from {{SP:1:MAIN}} by ref and prints `PIN tick <hex>`. If it exits
+pins file from {{SP:1:MAIN}} by ref, checks that the protocol and scripts in this
+checkout are the ones on {{SP:1:MAIN}} (GAL-D54), and prints `PIN tick <hex>`. If it exits
 non-zero, if this prompt has no PROMPT PIN line, or if the printed hex differs
-from that line in any character, the stored prompt is not the one pinned on
+from that line in any character, this run is not the one signed on
 {{SP:1:MAIN}}: do not take the lock, write nothing, and end with the one line
 `PROMPT PIN MISMATCH: stored <your pin or none>, main <printed pin or the
-error>`. Only the operator re-pins. You never edit the pinned prompt, the pins
+error>`. Only the operator re-pins or updates the checkout. You never edit the pinned prompt, the pins
 file or this task's prompt, and you never work around the check.
 
 CONCURRENCY, FIRST AND NON-NEGOTIABLE (rule 6, the mutex; owner recorded per

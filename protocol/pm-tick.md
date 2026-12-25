@@ -31,7 +31,6 @@ defaults stated here.
 | `{{SP:8:LEDGER_PATH}}` | decision ledger | `docs/DECISIONS.md` |
 | `{{SP:8:DEC_QUEUE_PATH}}` | pending decisions | `ops/pm/DEC-PENDING.md` |
 | `{{AGENT_RULES_FILE}}` | the agent ground-rules file the harness loads; attended-only (GAL-D13) | `AGENTS.md` |
-| `{{PRODUCT_INVARIANTS}}` | the product's hard invariants, reviewed first | see the reference governance doc |
 | `{{LOCK_STALE_MINUTES}}` | lock age at which a steal is permitted | `50` |
 | `{{LIVENESS_GRACE_MINUTES}}` | grace past timeout before indeterminate | `10` |
 | `{{PM_IDENTITY}}` | git author for supervisor commits | `<Project> Automation <automation@<project>.invalid>` |
@@ -134,7 +133,9 @@ pwsh -NoProfile -Command "& ./scripts/prompt-pin.ps1 -Verify"
 
 It reads `{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md` and
 `{{SP:1:LOOP_HOME}}/prompt-pins.json` from `{{SP:1:MAIN}}` by ref, checks that
-they agree, and prints `PIN tick <hex>`. Compare that hex with the PROMPT PIN
+they agree, and prints `PIN tick <hex>`. It also refuses when a file you run or
+open from this checkout, this protocol and the seat scripts among them, differs
+from `{{SP:1:MAIN}}` (GAL-D54); only the operator updates the checkout. Compare that hex with the PROMPT PIN
 line of the prompt you were started with. A non-zero exit, a prompt with no
 PROMPT PIN line, or any difference in any character is a refusal to run: do not
 take the lock, write nothing, and end with the one line `PROMPT PIN MISMATCH:
@@ -342,8 +343,8 @@ it. The agent's receipt is a claim about a tree it had at the time.
 
 Order, because the early items are where being wrong is expensive:
 
-1. `{{PRODUCT_INVARIANTS}}`. Any violation is a reject, named, with no workaround
-   proposed.
+1. The product's hard invariants, as `{{AGENT_RULES_FILE}}` on `{{SP:1:MAIN}}` lists
+   them. Any violation is a reject, named, with no workaround proposed.
 2. Correctness against each acceptance criterion in the packet, as written.
 3. Security and secret hygiene; secret scan on the diff.
 4. Test coverage, and specifically whether the required negative control fails

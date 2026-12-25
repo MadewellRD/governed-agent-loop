@@ -1490,6 +1490,30 @@ Reasoning:   The boundary no longer depends on which vendor is running, so a new
              it could go. Entries 46 to 52 are reserved by the SEATROT spec and
              land with the items that make them operative.
 
+### GAL-D54: A tick refuses to run from a checkout that differs from main
+Date:        2026-12-25
+Decider:     Supervisor session, under the operator's rule that a kit change
+             merges once every test passes
+Origin:      Arming the pilot. A tick opens the protocol and runs the seat
+             scripts from the repository's own checkout, which may not be on the
+             integration branch. After the arming merge that checkout still
+             lacked the files, and after a later change to them it would have
+             gone on using the old ones with nothing to show it.
+Question:    How does a tick know that the files it runs are the merged ones?
+Options:     (a) Tell the operator to update the checkout, and trust it.
+             (b) Let the tick update the checkout itself.
+             (c) Compare those files with main before the mutex, and refuse on a
+                 difference.
+Disposition: (c). prompt-pin -Verify, which every tick already runs first, also
+             compares the protocol, the seat scripts and the container files on
+             disk with main. A missing or different file refuses the tick with
+             the file named. Only the operator updates the checkout.
+Reasoning:   (a) is the unchecked manual step that GAL-D45 removed for the
+             prompt. (b) would have an unattended run change a checkout that
+             may hold the operator's work. Its limit is stated: a checkout
+             whose prompt-pin.ps1 predates this entry does not make the
+             comparison, so the install reads it back once.
+
 ---
 
 ## Adopting this ledger
