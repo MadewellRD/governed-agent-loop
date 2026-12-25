@@ -1,0 +1,9 @@
+This packet is already under way. The last run stopped on an account limit or a
+vendor fault. Its work was not rejected, and nothing in it is known to be wrong.
+The folder is as that run left it, with its commits on the branch and its
+unfinished files in place.
+
+Before you change anything, read in this order: the packet, the branch log with
+`git log`, then the unfinished work with `git status` and `git diff`. Then finish
+the packet from there. Do not redo work that is committed, and do not throw away
+unfinished work without a reason you can name in the receipt.

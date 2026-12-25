@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
   Says what a coding seat's ended job proves, whether a seat can work now, which
-  seat comes next, and saves unfinished work (GAL-D48, SEAT-013, SEAT-015,
-  SEAT-016, SEAT-023, SEAT-024, SEAT-030 to SEAT-034, SEAT-040, SEAT-042,
-  SEAT-052, SEAT-102, SEAT-103 and SEAT-105).
+  seat comes next, and saves unfinished work (GAL-D48 to GAL-D50, SEAT-013,
+  SEAT-015, SEAT-016, SEAT-023, SEAT-024, SEAT-030 to SEAT-034, SEAT-040,
+  SEAT-042, SEAT-045, SEAT-051 to SEAT-055, SEAT-102, SEAT-103 and SEAT-105).
 
 .DESCRIPTION
   Prints one JSON object. It never writes the cursor: the supervisor copies the
@@ -18,9 +18,13 @@
                  in the seat's container, without a model turn. dispatch is true
                  only when the seat can take a job now.
     -Select      Names the seat for the next job, from seats.json, the ledger and
-                 the cursor. Runs nothing in a container.
+                 the cursor, and for a packet in flight the number of its next
+                 run, the run it continues and the run whose checkpoint it needs.
+                 Runs nothing in a container.
     -Checkpoint  Saves a run's unfinished files as a commit at
                  refs/gal/checkpoint/<packet>/<run> in the packet's work volume.
+    -Wake        Says what the cursor's wake_at means now: due, later, none or
+                 unreadable (SEAT-053). Reads nothing but the cursor.
 
   Text that an agent or a model wrote is never evidence. The outcomes rest on the
   error code and the limit windows in the Codex session file of this job's own
@@ -40,6 +44,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Probe')] [switch] $Probe,
     [Parameter(Mandatory, ParameterSetName = 'Select')] [switch] $Select,
     [Parameter(Mandatory, ParameterSetName = 'Checkpoint')] [switch] $Checkpoint,
+    [Parameter(Mandatory, ParameterSetName = 'Wake')] [switch] $Wake,
 
     [Parameter(Mandatory, ParameterSetName = 'Classify')]
     [Parameter(Mandatory, ParameterSetName = 'Checkpoint')]
@@ -64,6 +69,8 @@ param(
     # SEAT_HEADROOM_PERCENT: at or above this, a new packet goes to another seat
     # when one is ready.
     [Parameter(ParameterSetName = 'Select')] [ValidateRange(1, 100)] [int] $HeadroomPercent = 90,
+    # MAX_RUNS_PER_PACKET: a packet that has used this many runs is parked.
+    [Parameter(ParameterSetName = 'Select')] [ValidateRange(1, 100)] [int] $MaxRuns = 6,
 
     # SWAP 1: the integration branch, the loop home and the cursor.
     [string] $MainBranch = 'main',
@@ -369,6 +376,22 @@ if ($Checkpoint) {
 }
 
 $cursorObject = Read-Cursor
+
+# ---------------------------------------------------------------------------
+# -Wake. The timer is this one field, so it survives a restart (SEAT-055).
+# ---------------------------------------------------------------------------
+if ($Wake) {
+    $at = Get-Field $cursorObject 'wake_at'
+    $said = 'none'
+    if ($null -ne $at) {
+        $said = 'unreadable'
+        if ($at -is [datetime] -or "$at" -cmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$') {
+            try { $said = if ((Get-Utc $at) -le $clock) { 'due' } else { 'later' } } catch { $said = 'unreadable' }
+        }
+    }
+    Write-Result ([ordered]@{ wake = $said; wake_at = if ($said -cin 'due', 'later') { Format-Utc $at } else { $null } })
+}
+
 $pool = Read-Config 'seats'
 
 # ---------------------------------------------------------------------------
@@ -413,7 +436,22 @@ if ($Select) {
     $pick = $null
     $reason = 'no seat can take work'
     $current = Get-Field $cursorObject 'current_seat'
+    $number = 1
+    $continues = 0
+    $restore = 0
+    $limit = $false
     if (Get-Field $cursorObject 'current_packet') {
+        $done = @(Get-Field $cursorObject 'runs' | Where-Object { $_ } | Sort-Object -Property run)
+        if ($done.Count -gt 0) {
+            $last = $done[-1]
+            $number = $last.run + 1
+            # A run that its seat or vendor stopped is carried on, not started over.
+            if ($last.outcome -cin 'quota', 'billing', 'auth', 'transient') {
+                $continues = $last.run
+                if ($last.checkpoint_ref) { $restore = $last.run }
+            }
+        }
+        $limit = $number -gt $MaxRuns
         # The packet in flight keeps its seat until that seat fails (SEAT-023).
         $pick = $able | Where-Object { $_.Seat.id -ceq $current } | Select-Object -First 1
         $reason = 'the packet stays on its seat'
@@ -429,11 +467,16 @@ if ($Select) {
         } else { $pick = $able | Select-Object -First 1; $reason = "first seat in order; every seat is at or above $HeadroomPercent percent" }
     }
     if (-not $pick) { $reason = 'no seat can take work' }
+    if ($limit) { $pick = $null; $reason = "the packet has used its $MaxRuns runs (SEAT-045)" }
     $next = $times | Sort-Object | Select-Object -First 1
     Write-Result ([ordered]@{
             seat        = if ($pick) { $pick.Seat.id } else { $null }
             profile     = if ($pick) { $pick.Seat.profile } else { $null }
             reason      = $reason
+            run         = $number
+            continues   = $continues
+            restore     = $restore
+            run_limit   = $limit
             passed_over = $passed.ToArray()
             next_reset  = Format-Utc $next
         })
@@ -449,6 +492,10 @@ if ($Probe) {
     $old = Get-Status $cursorObject $Seat
     if ($old.status -ceq 'disabled') { Stop-Seats $ExitRefused "seat $Seat is disabled ($($old.reason)); the operator clears it in an attended session" }
     $pin = $profiles.profiles.($config.profile).version
+    # A seat may be asked before its reset, because a vendor can reset early or
+    # the operator can buy more (SEAT-054). The kit's own one-hour waits are kept.
+    $early = $old.status -ceq 'cooling' -and (Get-Utc $old.cooldown_until) -gt $clock
+    if ($early -and $old.cooldown_source -ceq 'retry') { Write-Result ([ordered]@{ seat = $Seat; profile = $config.profile; dispatch = $false; result = 'waiting'; version = $null; pinned_version = $pin; seat_status = $old }) }
     $reading = Read-Seat $pool.image $config @('probe', $config.profile)
     $usage = Get-NewUsage $reading $old.usage
     $retry = $clock.AddSeconds($RetrySeconds)
@@ -471,12 +518,13 @@ if ($Probe) {
         $new = New-Status 'cooling' $retry 'retry' 'probe: the login could not be checked' $usage
     } elseif ($answered) {
         $reset = Get-FullReset $reading $clock
-        if ($config.profile -ceq 'antigravity' -and $null -ne $reset) {
-            $result = 'full'
-            $new = New-Status 'cooling' $reset 'vendor' 'quota: a usage window is full' $usage
-        } elseif ($config.profile -ceq 'codex' -and $reading.allowed -ne $true) {
+        if ($config.profile -ceq 'codex' -and $reading.allowed -ne $true) {
             $result = 'not-allowed'
             $new = New-Status 'cooling' $retry 'retry' 'probe: the vendor does not allow ordinary use now' $usage
+        } elseif ($null -ne $reset -and ($config.profile -ceq 'antigravity' -or -not $config.credits)) {
+            # Allowed with a full window would mean paid credits (SEAT-016).
+            $result = 'full'
+            $new = New-Status 'cooling' $reset 'vendor' 'quota: a usage window is full' $usage
         } else {
             $result = 'ready'
             $dispatch = $true
@@ -491,6 +539,8 @@ if ($Probe) {
         $dispatch = $true
         $new = $old
     }
+    # Asking early never moves a reset time the vendor gave, unless it gives another.
+    if ($early -and $new.status -ceq 'cooling' -and $new.cooldown_source -ceq 'retry') { $new = New-Status 'cooling' $old.cooldown_until $old.cooldown_source $old.reason $usage }
     Write-Result ([ordered]@{ seat = $Seat; profile = $config.profile; dispatch = $dispatch; result = $result; version = (Get-Field $reading 'version'); pinned_version = $pin; seat_status = $new })
 }
 

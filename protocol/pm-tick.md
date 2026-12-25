@@ -104,7 +104,7 @@ defaults stated here.
 
 ## Loop states (GAL-D40)
 
-The cursor's `state` is always one of the six below, and every transition is
+The cursor's `state` is always one of the seven below, and every transition is
 listed. A state with no exit in this table is a defect of this file. Every path
 out of every state ends at 9a and then 9b, so the cursor is written before the
 lock is released. The one exception is a tick that loses the mutex at 1a: it
@@ -112,11 +112,12 @@ holds nothing and writes nothing.
 
 | State | Entered at | Left at |
 |---|---|---|
-| `idle` | 9a, when nothing is in flight and nothing blocks dispatch; 2, when a `setup-pending` loop finds the agent binary resolving | 8f, to `dispatched`; 2, to `setup-pending`; 9a, to `idle-blocked` when the fresh determination is blocked |
+| `idle` | 9a, when nothing is in flight and nothing blocks dispatch; 2, when a `setup-pending` loop finds the agent binary resolving | 8f, to `dispatched`; 2, to `setup-pending`; 9a, to `idle-blocked` when the fresh determination is blocked, or to `seat-wait` when only a seat is missing |
 | `idle-blocked` | 9a, when nothing is in flight and work exists but none is dispatchable, the first `queued` entry opening with `{{QUEUE_BLOCKED_PHRASE}}` | 8f, to `dispatched`, once 8a' or a landed ruling makes a packet dispatchable; 2, to `setup-pending`; 9a, to `idle` |
-| `dispatched` | 8f | 3d or 3g, to step 4 and then through steps 5 and 6 to the state 9a determines; 3f, to `indeterminate`; 1d, to `hold-pending`, when a held tick gates the harvested tip green |
+| `dispatched` | 8f | 3d or 3g, to step 4 and then through steps 5 and 6 to the state 9a determines; 3h, to `seat-wait`; 3f, to `indeterminate`; 1d, to `hold-pending`, when a held tick gates the harvested tip green |
 | `indeterminate` | 3f | re-polled at 3b every tick: a terminal status goes to 3d, dead-by-boot goes to 3g, and a ledger entry that names the job id as resolved by the operator goes to 3d; otherwise it stays, and 8a refuses to dispatch |
 | `hold-pending` | 1d, at the stop point of a held tick whose verdict is accept and whose gate is green | 1e, once the operator lifts the hold, to 6a and then the state 9a determines; while the hold stands it stays, and 8a refuses to dispatch |
+| `seat-wait` | 3h, when a seat or its vendor stopped the packet's job; 9a, when a packet could be cut but no seat can take it | 8f, to `dispatched`, for the packet it holds or, when it holds none, for the next one; 8a'', to the state 9a determines when the packet is parked at its run limit; 2, to `setup-pending`, only when it holds no packet; 9a, to `idle` or `idle-blocked` when it holds no packet and the queue changed |
 | `setup-pending` | 2, when the agent binary does not resolve and nothing is in flight | 2, when the binary resolves, to `idle` |
 
 ---
@@ -218,7 +219,7 @@ Exit 0 means the profiles and seats are valid and the seat image and that seat's
 home are on this machine.
 
 If it does not exit 0, and `state` is `dispatched`, `indeterminate` or
-`hold-pending`, keep the state: harvest, review, gate and merge need no seat.
+`hold-pending`, or is `seat-wait` with a `current_packet`, keep the state: harvest, review, gate and merge need no seat.
 Record the reason in `last_tick_result`, continue at step 3, and skip 8b to 8f this tick.
 Otherwise set `state: setup-pending` with the reason and go to step 9: 9a writes
 the cursor, 9b releases the lock, and the report is one quiet line. Do not
@@ -231,7 +232,8 @@ If it exits 0 and `state` is `setup-pending`, set `state: idle` and continue;
 
 ## Step 3: Harvest
 
-3a. If `state` is neither `dispatched` nor `indeterminate`, there is nothing to
+3a. If `state` is `seat-wait`, no job is in flight. Go to 8a when the cursor holds a
+`current_packet`, and to step 7 when it holds none. If `state` is neither `dispatched` nor `indeterminate`, there is nothing to
 harvest. Go to step 7. An `indeterminate` job is re-polled every tick (GAL-D40):
 it runs 3b to 3g exactly as a dispatched job does.
 
@@ -258,9 +260,7 @@ Exit 0 moves the packet branch to the delivered tip, or leaves it where it was
 when the agent committed nothing. If the branch has already moved past
 `branch_tip_at_dispatch`, an earlier tick did this: do not run it again. Exit 90
 means the returned work was refused and the branch did not move: park the message
-and treat the packet as rejected. Then remove that worktree, which is detached and
-holds nothing of the agent's, and create it again on the packet branch with
-`git worktree add <worktree> <branch>`, so steps 4 to 6 work on the delivered tip.
+and treat the packet as rejected.
 
 Complete the last entry of the cursor's `runs` (GAL-D47): `ended_at` (host clock),
 `tip_after` as the full 40-character sha of the packet branch now, and `outcome`.
@@ -280,16 +280,11 @@ have used paid credits. Then:
 |---|---|---|
 | `ended` | the packet's agent receipt was committed after `tip_before` | step 4, whatever the exit code |
 | `failed` | nothing about the seat | step 4 |
-| `quota`, `billing`, `auth`, `transient` | the seat or its vendor stopped the job, not the packet | save the work, park, go to step 7 |
+| `quota`, `billing`, `auth`, `transient` | the seat or its vendor stopped the job, not the packet | 3h |
 
-For the last row there is nothing to review. Save the unfinished files with
-`pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Checkpoint -Packet <id> -RunNumber <run> -Branch <branch>"`
-and write the `checkpoint_ref` it prints to the run. The checkpoint stays in the
-packet's work volume; never push it, merge it or put it on the packet branch. Park
-the packet in `{{SP:8:DEC_QUEUE_PATH}}` with the outcome, the seat, the branch, the
-work volume and the checkpoint, and say that its work is kept. For `billing` and
-`auth`, say that the seat waits for the operator. The next packet uses the next
-seat.
+Before step 4, remove the packet's worktree, which is detached and holds nothing of
+the agent's, and create it again on the packet branch with
+`git worktree add <worktree> <branch>`, so steps 4 to 6 work on the delivered tip.
 
 3e. If the status is not terminal, apply 3g first. If the job is not dead by boot
 and elapsed time is less than `{{SP:5:AGENT_TIMEOUT_MS}}` plus
@@ -316,6 +311,27 @@ it is dead whatever its record says, because no process survives a reboot. Recor
 `dead-by-boot` with both timestamps in `last_tick_result` and the report, treat
 the job as terminal, and harvest at 3d. This involves no pid (GAL-D09). A
 non-terminal job that started after the last boot is not dead; return to 3e.
+
+3h. **Checkpoint before failover (GAL-D49).** Only for the last row of the table in
+3d. There is nothing to review, and the packet is not at fault, so `attempt` does
+not change. In this order:
+
+1. Save the unfinished files:
+   `pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Checkpoint -Packet <id> -RunNumber <run> -Branch <branch>"`.
+   Write the `checkpoint_ref` it prints to the run. A checkpoint stays on this
+   machine: never push it, merge it or put it on the packet branch, because it can
+   hold half-written code.
+2. Write `state: seat-wait`, `job_id: null`, `last_job_id`, and `wake_at` as the
+   host clock now, and commit the cursor. The packet, its `branch`, `worktree`,
+   `attempt`, `current_seat` and `runs` stay. If this tick dies here, the next one
+   carries on from that state.
+3. For `billing` and `auth`, park an entry in `{{SP:8:DEC_QUEUE_PATH}}` that names
+   the seat and says it waits for the operator. The packet itself is not parked.
+4. If `merge_hold` is active, the packet waits for the hold: set `wake_at: null` and
+   go to step 9.
+5. If the outcome is `transient` and the printed `seat_status` is `ready`, the same
+   seat tries again at the next tick: go to step 9.
+6. Otherwise go to 8a, in this same tick.
 
 ---
 
@@ -358,13 +374,10 @@ designs parks for the operator (GAL-D06).
 
 ## Step 5: Independent gate on the exact tip
 
-5a. Create a **detached** verify worktree at the delivered tip:
-
-```
-git worktree add --detach .worktrees/verify <tip-sha>
-```
-
-Detached because the branch is already checked out in the agent worktree.
+5a. The gate runs code that an agent wrote, so it runs in a container of the same
+kind as the agent's, with no network and no seat home (GAL-D53). Its `Gate` action
+clones the packet branch at the delivered tip, and `{{SP:1:MAIN}}` beside it, into a
+fresh volume. No verify worktree is made on this host.
 
 5b. Check the agent's own receipt against the tip. Its `head_commit_at_gen` and its
 binding hash describe a tree; if that tree is not the tip, say so in the report.
@@ -372,17 +385,27 @@ This happened on three consecutive reference packets. Either way, proceed to 5c;
 agent's receipt is corroboration at best. A null or mismatched binding in the
 agent's receipt is flagged in the report, and is not a reject on its own (GAL-D21).
 
-5c. Run `{{SP:2:GATE_CMD}}` in the verify worktree via `{{SP:4:EXEC_START}}`,
-with `GAL_ROLE=supervisor`, `GAL_PACKET` set to the packet id, and, when the
+5c. From the agent worktree, run through `{{SP:4:EXEC_START}}`:
+
+```
+pwsh -NoProfile -Command "& ./scripts/seat-container.ps1 -Action Gate -Packet <id> -Image <image in seats.json> -Branch <branch> -DispatchTip <delivered tip> -ReceiptOut {{SP:3:RECEIPTS_DIR}} -Command <each word of {{SP:2:GATE_CMD}}, quoted and separated by commas>"
+```
+
+It passes the gate's exit code on, and copies the gate's new receipt to
+`-ReceiptOut`. Exit 90 or 91 means the gate did not run or wrote no receipt, which
+is a failed gate. Set these variables on the job; the action hands them to the gate:
+`GAL_ROLE=supervisor`, `GAL_PACKET` set to the packet id, and, when the
 packet's **Plan unit** line names a unit, `GAL_UNIT` set to it and
 `GAL_UNIT_CLOSES` set to `true` or `false` from its **Closes unit** line, so the
 receipt carries the evidence the status plane derives unit status from
 (GAL-D44). Set `GAL_AGENT_RUNS` to the cursor's `runs` as compact JSON. The gate
 fails unless every commit on the packet branch belongs to one run, under that
 run's seat name, or is yours (GAL-D47). For a carriage (8a'), which no agent
-wrote, set neither `GAL_PACKET` nor `GAL_AGENT_RUNS`. The gate is long; poll with small log reads rather than waiting synchronously. The gate must
+wrote, set neither `GAL_PACKET` nor `GAL_AGENT_RUNS`, and pass `-Packet carriage`.
+The gate is long; poll with small log reads rather than waiting synchronously. The gate must
 confirm its preconditions are set (`{{SP:7:EXCLUSIVE_RESOURCES}}` reachable) and
-fail closed if not. A step that cannot run fails the gate (GAL-D20); a skip counts
+fail closed if not. The container has no network, so whatever the gate needs must be
+in the seat image. A step that cannot run fails the gate (GAL-D20); a skip counts
 only where a ratified decision made that step conditional and the receipt names
 both the condition and the skip.
 
@@ -393,9 +416,8 @@ hand per `{{SP:3:RECEIPTS_DIR}}/README.md` and state the result.
 5e. Any blocking step failed: the verdict becomes reject regardless of step 4.
 Record which steps. Advisory failures are reported, not blocking.
 
-5f. Tear down the verify worktree. Preserve any file it holds that is not on the
-branch before removal; the gate receipt is copied into the agent worktree's
-`{{SP:3:RECEIPTS_DIR}}` for 6a. If the verdict is reject, make the 6a commit now
+5f. The gate receipt now lies uncommitted in the agent worktree's
+`{{SP:3:RECEIPTS_DIR}}`, ready for 6a. If the verdict is reject, make the 6a commit now
 (receipt and review, receipts directory only) so the reason travels with the
 parked branch, and do not enter step 6.
 
@@ -485,6 +507,11 @@ an attended-session change to the plan file.
 names a packet that has not left the loop: one in flight, one orphaned and
 parked, one gated and waiting on the operator.
 
+If `state` is `seat-wait` and the cursor holds a `current_packet`, that packet has
+not left the loop either, and it is the only one this tick may dispatch. While
+`merge_hold` is active, go to step 9. Otherwise skip 8a', take a seat at 8a'', skip
+8b and 8c, and go on at 8d as a continuation.
+
 8a'. **The carriage probe comes before any empty or blocked determination
 (GAL-D32).** For every unmerged branch cut by the supervisor or a decision
 session (the reference prefixes them `pm/`): if its tip is not an ancestor of
@@ -508,13 +535,20 @@ ask that seat whether it can work:
 `pwsh -NoProfile -Command "& ./scripts/seats.ps1 -Probe -Seat <seat>"`. Write the
 `seat_status` it prints to the cursor, then select again. Stop at the first seat
 that `-Select` names after its own probe said `dispatch: true`: that is the seat of
-this dispatch. When the probe's `result` is `version`, park it once for the operator
+this dispatch. In `seat-wait`, probe every `cooling` seat before the first `-Select`,
+whatever its reset time, so an early reset or a purchase is noticed. The script
+decides what that changes. When the probe's `result` is `version`, park it once for the operator
 and select again with `-PassOver <profile>`. No seat is probed twice in one tick.
 
-When no seat is left, cut nothing. Go to step 9 with the state that 9a determines
-for a queue that is blocked, and let the first `queued` entry name the `next_reset`
-that `-Select` printed, or say that every seat waits for the operator. The next
-tick asks again.
+When `-Select` prints `run_limit: true`, the packet has used every run it may have
+(`MAX_RUNS_PER_PACKET`, 6 unless the script's default was changed). Park it in
+`{{SP:8:DEC_QUEUE_PATH}}` with its branch, its work volume, its last checkpoint and
+the outcome of each run, clear `current_packet`, and go to step 9.
+
+When no seat is left, cut nothing and dispatch nothing (GAL-D50). Go to step 9 with
+`state: seat-wait` and `wake_at` set to the `next_reset` that `-Select` printed. A
+packet the cursor holds stays there with its runs. When `next_reset` is null, every
+seat waits for the operator: `wake_at` is null, and the report opens with that.
 
 8b. Take the first dispatchable `queued` entry. If
 `{{SP:1:LOOP_HOME}}/packets/<id>.md` already exists on `{{SP:1:MAIN}}`, an
@@ -562,6 +596,12 @@ verify the capability before dispatching rather than assuming.
 pwsh -NoProfile -Command "& ./scripts/seat-container.ps1 -Action Provision -Packet <id> -Image <image in seats.json> -Branch <branch> -DispatchTip <branch tip>"
 ```
 
+For a continuation, add `-Restore <restore>` with the number `-Select` printed. The
+volume of the last run is still there, and the unfinished files are in it. If the
+volume is gone, this makes it again from the branch and that run's checkpoint. When
+the output says a stale `index.lock` was removed, record that in `last_tick_result`.
+If the worktree is gone too, create it detached at the branch tip.
+
 Then dispatch via `{{SP:4:EXEC_START}}`:
 
 ```
@@ -571,23 +611,28 @@ timeout_ms:  {{SP:5:AGENT_TIMEOUT_MS}}
 args:        see {{SP:1:LOOP_HOME}}/agent-dispatch.md
 ```
 
+`<run>` is the `run` that `-Select` printed, and 1 for a packet that was just cut. A
+continuation also passes `-ContinuesRun <continues>`.
+
 `seat-dispatch.ps1` builds the agent's command from the packet, the seat of 8a''
 and its profile. Never write an agent's arguments yourself. No credential is
 passed: the login is in the seat's own home. A refusal, exit 90 or 93, parks with
 its message (GAL-D46).
 
 8e. **Re-read the cursor immediately before the `{{SP:4:EXEC_START}}` call.**
-Abort if lock ownership or `merge_hold` changed.
+Abort if lock ownership or `merge_hold` changed. A continuation aborts also when
+`merge_hold` is active; the packet stays in `seat-wait`.
 
 8f. Write to the cursor: `state: dispatched`, `current_packet`, `current_unit`
 (from the packet's **Plan unit** line, null for none), `job_id`, `branch`,
-`worktree`, `branch_tip_at_dispatch`, `dispatched_at` (host clock), `attempt` and
-`current_seat`. Add an entry to `runs` with the next number from 1, the `seat`,
+`worktree`, `branch_tip_at_dispatch`, `dispatched_at` (host clock), `attempt`,
+`current_seat` and `wake_at: null`. Add an entry to `runs` with the next number from 1, the `seat`,
 `profile`, `model` and `effort` that `seat-dispatch.ps1 -Action Plan` prints for
 this dispatch, the `job_id`, `started_at` equal to `dispatched_at`, `tip_before`
 as the full 40-character sha, and null in `ended_at`, `tip_after`, `outcome` and
 `checkpoint_ref` (GAL-D47). A second attempt at the same packet adds an entry; it
-never replaces one.
+never replaces one. A continuation adds an entry and leaves `attempt` as it is,
+because nothing was rejected (GAL-D49).
 Whenever a later write clears `current_packet`, it clears `current_unit` and
 `current_seat` too, and empties `runs`.
 
@@ -597,14 +642,16 @@ Whenever a later write clears `current_packet`, it clears `current_unit` and
 
 9a. Write the cursor, as the round trip of 1c (GAL-D19), with host-clock
 `last_tick`, `last_tick_result`,
-`lock: null`, and fill `released_at` (host clock) on the `lock_history` entry
+`lock: null`, `wake_at` (null in every state but `seat-wait`), and fill `released_at` (host clock) on the `lock_history` entry
 written at 1c, keeping the last ten entries. **If no job is in flight at this
 point, say so in every field (GAL-D34):** `job_id: null` and
 `dispatched_at: null`, the harvested id preserved as `last_job_id`, and
 `queued` and any next-action text rewritten to describe the situation you are
 leaving, not the one you found. When nothing is dispatchable, the first
 `queued` entry opens with `{{QUEUE_EMPTY_PHRASE}}` or
-`{{QUEUE_BLOCKED_PHRASE}}` followed by the reason; the gatekeeper reads that
+`{{QUEUE_BLOCKED_PHRASE}}` followed by the reason; in `seat-wait` it is the second,
+and it names `wake_at`, the hold, or that every seat waits for the operator. The
+gatekeeper reads that
 opening as your determination (GAL-D34) and cannot tell a stale field from a
 live one, so a tick that parks on a failed gate owes this write exactly as a
 tick that merges does. Commit it on `{{SP:1:CURSOR_BRANCH}}` with the subject

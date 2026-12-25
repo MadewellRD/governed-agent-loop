@@ -92,6 +92,13 @@ BeforeAll {
     return [pscustomobject]@{ Path = $repo; Tip = (& git -C $repo rev-parse HEAD) }
   }
 
+  # The record dispatch keeps of one run.
+  function Add-Job($Target, [int] $Run, [string] $Setting) {
+    $dir = Join-Path $Target.Path ".git/gal/jobs/PKT-001/$Run"
+    $null = New-Item -ItemType Directory -Force -Path $dir
+    [System.IO.File]::WriteAllText((Join-Path $dir 'job.json'), (ConvertTo-Json @{ packet = 'PKT-001'; run = $Run; setting = $Setting }))
+  }
+
   function Invoke-Dispatch($Target, [hashtable] $Params = @{}) {
     $env:GAL_TEST_PARAMS = ConvertTo-Json -Compress -InputObject (@{ Action = 'Plan'; Packet = 'PKT-001'; DispatchTip = $Target.Tip } + $Params)
     $env:GAL_TEST_DRIVER = $script
@@ -203,12 +210,44 @@ Describe 'The dispatch plan' {
   }
 
   It 'uses the <Want> setting for <Label> (SEAT-111)' -ForEach $settingCases {
-    $r = Invoke-Dispatch (New-Target -Setting $Marked) @{ Seat = 'codex-a'; PreviousAttempt = $Previous; ContinuesSetting = $Continues }
+    $t = New-Target -Setting $Marked
+    $more = @{ Seat = 'codex-a'; PreviousAttempt = $Previous }
+    if ($Continues) { Add-Job $t 1 $Continues; $more.ContinuesRun = 1; $more.RunNumber = 2 }
+    $r = Invoke-Dispatch $t $more
     $r.Exit | Should -Be 0 -Because $r.Out
     $p = $r.Out | ConvertFrom-Json
     $p.setting | Should -BeExactly $Want
     $p.effort | Should -BeExactly $(if ($Want -eq 'hard') { 'high' } else { 'medium' })
     @($p.agent) -join ' ' | Should -Match "-m gpt-6\.3-astra --effort $($p.effort) "
+  }
+
+  It 'tells <ProfileName> how to carry on, in the words of the committed fixture (SEAT-043)' -ForEach $seatCases {
+    $t = New-Target
+    Add-Job $t 1 'normal'
+    $first = @(((Invoke-Dispatch $t @{ Seat = $Seat }).Out | ConvertFrom-Json).agent)
+    $next = @(((Invoke-Dispatch $t @{ Seat = $Seat; RunNumber = 2; ContinuesRun = 1 }).Out | ConvertFrom-Json).agent)
+    $want = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'continuation-prompt.fixture.txt')).Replace("`r`n", "`n").TrimEnd("`n")
+    $at = [array]::IndexOf($first, ($first | Where-Object { $_ -match '^You are a coding agent' }))
+    $next[$at] | Should -BeExactly "$($first[$at])`n`n$want"
+    # Nothing else differs, and no vendor's own resume is used (SEAT-044).
+    $next[$at] = $first[$at]
+    $next -join "`n" | Should -BeExactly ($first -join "`n")
+  }
+
+  It 'refuses to continue a run it has no record of, or whose record names no setting (negative control)' {
+    $t = New-Target
+    (Invoke-Dispatch $t @{ Seat = 'codex-a'; RunNumber = 2; ContinuesRun = 1 }).Exit | Should -Be 90
+    Add-Job $t 1 'fast'
+    $r = Invoke-Dispatch $t @{ Seat = 'codex-a'; RunNumber = 2; ContinuesRun = 1 }
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'does not say which setting'
+  }
+
+  It 'takes run 6 of a packet and refuses run 7 (SEAT-045)' {
+    (Invoke-Dispatch $target @{ Seat = 'codex-a'; RunNumber = 6 }).Exit | Should -Be 0
+    $r = Invoke-Dispatch $target @{ Seat = 'codex-a'; RunNumber = 7 }
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'SEAT-045'
   }
 
   It 'turns paid credits on only for a seat that says so (SEAT-104)' {

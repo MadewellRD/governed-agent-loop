@@ -224,6 +224,13 @@ gates, then stops before merging (`state: hold-pending`). To resume, set
 resumes the merge, re-gating first if the branch or main moved while it was held
 (GAL-D40). Only you lift a hold.
 
+**Every coding seat is used up.** The cursor says `state: seat-wait`, and `wake_at`
+is when the first seat should be back. There is nothing to do: the loop carries on by
+itself within about an hour of that time (GAL-D50). If `wake_at` is `null` and no
+merge hold is active, every seat needs you. The report and the decision queue say
+which login or payment to fix. Then, in the cursor worktree, delete that seat's entry
+under `seats` and commit.
+
 **Stop the loop entirely.** Disable the gatekeeper and supervisor tasks in the
 scheduler. Leave the watchdogs running if you want to be reminded it is off;
 disable them too if the stop is deliberate and long. Nothing in the repository

@@ -56,7 +56,7 @@ Describe 'Traceability table' {
   It 'covers every loop-state enum value in the protocol state table (AC-P04-1)' {
     $schema = [System.IO.File]::ReadAllText((Join-Path $root 'protocol/loop-state.schema.json')) | ConvertFrom-Json
     $states = @($schema.properties.state.enum)
-    $states.Count | Should -Be 6
+    $states.Count | Should -Be 7
     $pmTick = [System.IO.File]::ReadAllText((Join-Path $root 'protocol/pm-tick.md'))
     $missing = foreach ($s in $states) {
       if ($pmTick -notmatch ('(?m)^\| `' + [regex]::Escape($s) + '` \|')) { $s }

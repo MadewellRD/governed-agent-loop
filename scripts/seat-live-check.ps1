@@ -321,7 +321,31 @@ $after = (Invoke-Seat $seat 'codex' $goodId $look).Out -replace '(?m)^seat-conta
 Test-Check 'SEAT-040' 'git status is the same before and after' ($before -ceq $after -and $before -match 'unfinished.txt') "$before`n---`n$after"
 $r = Invoke-Seat $seat 'codex' $goodId ('cd /work && git show refs/gal/checkpoint/PACKET/1:unfinished.txt && [ "$(git rev-parse refs/gal/checkpoint/PACKET/1^)" = "$(git rev-parse agent/good)" ] && echo parent-ok'.Replace('PACKET', $goodId))
 Test-Check 'SEAT-040' 'it holds the file, on top of the branch tip' ($r.Out -match '(?m)^half' -and $r.Out -match 'parent-ok') $r.Out
-Test-Check 'SEAT-042' 'no checkpoint reaches this repository' ((Invoke-Git for-each-ref refs/gal/checkpoint) -eq '') (Invoke-Git for-each-ref refs/gal)
+Test-Check 'SEAT-042' 'no checkpoint ref reaches this repository' ((Invoke-Git for-each-ref refs/gal/checkpoint) -eq '') (Invoke-Git for-each-ref refs/gal)
+
+# SEAT-041 and SEAT-047: the packet is taken up again, in its own volume and in one
+# made from the branch and the checkpoint. Another project name gives an empty
+# volume, because nothing here removes one.
+$again = @{ Action = 'Provision'; Packet = $goodId; Branch = 'agent/good'; DispatchTip = $tip; Restore = 1 }
+$lockIt = [string[]]@((Invoke-Driver @{ Action = 'Args'; Kind = 'git'; Packet = $goodId; Command = @('sh', '-c', 'touch /work/.git/index.lock; sleep 20') }).Out | ConvertFrom-Json)
+$holder = Start-ThreadJob { & docker @using:lockIt 2>&1 | ForEach-Object { "$_" } }
+foreach ($n in 1..50) { if (@(& docker ps --quiet --filter "volume=gal-$project-work-$goodId").Count -gt 0) { break }; Start-Sleep -Milliseconds 200 }
+$r = Invoke-Driver $again
+Test-Check 'SEAT-047' 'a volume that a job still uses is left alone' ($r.Exit -eq 90 -and $r.Out -match 'still works on') $r.Out
+$null = $holder | Wait-Job
+$r = Invoke-Driver $again
+Test-Check 'SEAT-047' 'a stale index.lock is removed once the job has ended' ($r.Exit -eq 0 -and $r.Out -match 'removed a stale index.lock' -and $r.Out -match 'existing') $r.Out
+$r = Invoke-Driver $again
+Test-Check 'SEAT-041' 'the next seat gets the same volume' ($r.Exit -eq 0 -and $r.Out -match 'existing' -and $r.Out -notmatch 'index.lock') $r.Out
+$sum = 'cd /work && find . -path ./.git -prune -o -type f -print | sort | xargs sha256sum && /usr/bin/git -c core.fsmonitor=false status --porcelain'
+$box = @{ Action = 'Args'; Kind = 'git'; Packet = $goodId; Command = @('sh', '-c', $sum) }
+$held = [string[]]@((Invoke-Driver $box).Out | ConvertFrom-Json)
+$first = (& docker @held 2>&1 | ForEach-Object { "$_" }) -join "`n"
+$r = Invoke-Driver ($again + @{ Project = "$project-lost-$stamp" })
+Test-Check 'SEAT-041' 'a lost volume is made again from the branch and the checkpoint' ($r.Exit -eq 0 -and $r.Out -match 'restored') $r.Out
+$held = [string[]]@((Invoke-Driver ($box + @{ Project = "$project-lost-$stamp" })).Out | ConvertFrom-Json)
+$second = (& docker @held 2>&1 | ForEach-Object { "$_" }) -join "`n"
+Test-Check 'SEAT-041' 'every file has the same hash, and the unfinished one is unfinished again' ($first -ceq $second -and $first -match '\?\? unfinished.txt') "$first`n---`n$second"
 
 $r = Invoke-Seat $seat 'codex' $badId 'cd /work && /usr/bin/git checkout -q --orphan fresh && git commit -q -m rewritten && /usr/bin/git branch -f agent/bad fresh'
 Test-Check 'SEAT-094' 'an agent that names /usr/bin/git can rewrite its own copy' ($r.Exit -eq 0) $r.Out
@@ -337,6 +361,8 @@ $receipts = Join-Path $ScratchRoot "seat-live-$stamp-receipts"
 $r = Invoke-Driver ($gateGood + @{ ReceiptOut = $receipts; Command = @('pwsh', '-NoProfile', '-Command', 'if (-not (Test-Path b.txt)) { exit 9 }; ''{"all_passed":true}'' | Set-Content docs/gate-receipts/new.json; exit 0') })
 $names = @(Get-ChildItem -LiteralPath $receipts -ErrorAction SilentlyContinue | ForEach-Object Name) -join ' '
 Test-Check 'SEAT-096' 'the gate runs on the returned tip and only its new receipt comes out' ($r.Exit -eq 0 -and $names -ceq 'new.json') "$($r.Out)`n$names"
+$r = Invoke-Driver ($gateGood + @{ Command = @('bash', '-c', 'echo "main=$(git rev-parse main) count=$(git rev-list --count main..HEAD)"') })
+Test-Check 'SEAT-096' 'the gate can tell the packet from the integration branch' ($r.Out -match "main=$base count=[1-9]") $r.Out
 $r = Invoke-Driver ($gateGood + @{ Command = @('bash', '-c', 'touch /etc/x') })
 Test-Check 'SEAT-096' 'a test that writes outside the work folder fails the gate' ($r.Exit -ne 0 -and $r.Exit -lt 90 -and $r.Out -match 'Read-only') $r.Out
 $r = Invoke-Driver ($gateGood + @{ Command = @('bash', '-c', 'ls -A /seat | wc -l | sed s/^/seat=/; ls /sys/class/net | tr "\n" " "; curl -s -m 5 https://chatgpt.com/ || echo offline') })

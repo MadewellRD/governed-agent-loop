@@ -1377,6 +1377,47 @@ Reasoning:   An agent can print any text, so under (a) a packet about rate limit
              could switch off a paid seat. A wrong failed costs one review. A
              wrong quota idles a seat for up to a week without anyone being told.
 
+### GAL-D49: The next seat carries on from a checkpoint
+Date:        2026-12-23
+Decider:     Operator (SEATROT, frozen at SG0)
+Origin:      SEATROT, frozen at SG0. A seat can run out in the middle of a
+             packet, with some work committed and some not.
+Question:    What happens to unfinished work at exhaustion?
+Options:     (a) Start the packet again on the next seat.
+             (b) Commit the unfinished files to the packet branch.
+             (c) Save them as a local checkpoint commit, and let the next seat
+                 carry on in the same place.
+Disposition: (c). The checkpoint sits at refs/gal/checkpoint/<packet>/<run> in the
+             packet's work volume, on top of the branch tip, and changes neither
+             the branch nor the files. A bundle of it is kept as a file in this
+             repository's git directory, so a lost volume can be made again. It
+             is never pushed or merged. The next seat gets the same volume, the
+             same setting and a prompt that says why the last run stopped.
+             attempt does not rise. A packet may use six runs, then it parks.
+Reasoning:   (a) pays twice for the same work. Under (b), scratch files and
+             half-written code would reach main. The continuation uses no vendor's
+             own session resume, so any seat can follow any other.
+
+### GAL-D50: A cooling seat comes back by a time in the cursor and a probe
+Date:        2026-12-23
+Decider:     Operator (SEATROT, frozen at SG0)
+Origin:      SEATROT, frozen at SG0. When every seat is used up, something has to
+             notice the first reset without running the supervisor every hour.
+Question:    How does a cooling seat come back?
+Options:     (a) A process that sleeps until the reset.
+             (b) A time in the cursor, read by the gatekeeper, then a probe.
+Disposition: (b). A new state, seat-wait, means work exists and no job runs. The
+             cursor's wake_at holds the earliest reset. The gatekeeper fires when
+             that time has passed or cannot be read, after its job_id check and
+             before it may skip a blocked queue. A passed time makes a seat
+             eligible, not ready: the vendor is asked first. This amends GAL-D34,
+             which let the gatekeeper read only job_id and queued, and adds a
+             state to the table of GAL-D40.
+Reasoning:   A sleeping process dies on a reboot and nothing notices. A field in
+             the cursor survives, and an hourly check brings a seat back within
+             about an hour of its reset. A vendor can move a reset, so the time
+             is a hint and the probe is the answer.
+
 ### GAL-D53: One locked-down container holds every coding agent
 Date:        2026-12-24
 Decider:     Operator (SEATROT amendment A1)

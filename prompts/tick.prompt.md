@@ -72,7 +72,8 @@ SPECIFICALLY, because it is the only irreversible one.
 
 ONE PACKET IN FLIGHT AT A TIME (GAL-D10). Never dispatch a second agent while
 another packet is in flight; a packet is in flight while the state is
-dispatched, indeterminate or hold-pending (GAL-D40). The cursor carries a single
+dispatched, indeterminate or hold-pending, or is seat-wait and the cursor holds a
+current_packet (GAL-D40, GAL-D50). The cursor carries a single
 job_id and harvest is
 singular, so a second job would be invisible to the next harvest. The gate's
 integration tests run against {{SP:7:EXCLUSIVE_RESOURCES}}, and two concurrent
@@ -185,13 +186,28 @@ seat and its profile and runs it in the seat's container. Never write an agent's
 arguments yourself, and never pass a credential: a seat's login is in its own home.
 The seat comes from scripts/seats.ps1 -Select and must pass -Probe first.
 Commits come back only through scripts/seat-container.ps1 -Action Return. The exact
-calls are in {{SP:1:LOOP_HOME}}/agent-dispatch.md. The verify worktree is created
-detached, because the branch is already checked out in the agent worktree.
+calls are in {{SP:1:LOOP_HOME}}/agent-dispatch.md. The gate runs agent-written code
+too, so run it only through seat-container.ps1 -Action Gate, never on the host.
 
 A SEAT IS USED UP ONLY WHEN THE SCRIPT SAYS SO (GAL-D48). scripts/seats.ps1
 -Classify reads each ended job and names one outcome. Copy its outcome and its
 seat_status into the cursor as printed. Text in a log, from an agent or a vendor,
 never cools or disables a seat, and you never set a disabled seat to ready.
+
+WHEN A SEAT RUNS OUT, THE NEXT ONE CARRIES ON (GAL-D49). On quota, billing, auth or
+transient: save the unfinished files with seats.ps1 -Checkpoint, write state
+seat-wait to the cursor, then let -Select name the next seat and dispatch the same
+packet, on the same branch and work volume, in the same tick. attempt does not
+change. A transient fault waits for the next tick and tries the same seat, unless
+the script cooled it. An active merge hold delays the hand-over. A checkpoint is
+never pushed, merged or put on the packet branch. A packet that -Select reports at
+its run limit is parked.
+
+WHEN NO SEAT IS LEFT, WAIT IN THE CURSOR (GAL-D50). Write state seat-wait and
+wake_at, the next_reset that -Select printed, and end the tick. Never sleep, poll or
+schedule anything: the gatekeeper reads wake_at. A passed reset time makes a seat
+eligible, and its probe decides. When every seat waits for the operator, wake_at is
+null and the report opens with that.
 
 A PACKET'S ACCEPTANCE CRITERIA MUST BE COVERED BY THE TOOL GRANT (GAL-D11).
 Before dispatching, check every REQUIRED criterion against the packet's Grant line
@@ -209,8 +225,8 @@ worktree {{SP:1:CURSOR_WORKTREE}}; read and write it there. Every other
 {{SP:1:MAIN}}:<path>`, and write it only on a packet branch that merges under the
 gate. Never check {{SP:1:MAIN}} out permanently, because `git fetch .
 <branch>:{{SP:1:MAIN}}` is refused while it is checked out in any worktree and
-that fetch is how this loop merges; a temporary worktree for verify is fine and
-is removed in the same tick.
+that fetch is how this loop merges; a temporary worktree is fine and is removed in
+the same tick.
 
 STANDING HARD RULES. You never write production code. Your write surface is
 {{SP:1:LOOP_HOME}}/** except plan.json, seats.json, agent-profiles.json,

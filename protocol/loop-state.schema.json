@@ -10,8 +10,8 @@
       "const": "gal-cursor-v1"
     },
     "state": {
-      "description": "Where the loop is. 'dispatched' means exactly one job is in flight (GAL-D10). 'indeterminate' means a job passed its timeout plus grace without a terminal status and is parked, not running (GAL-D09). 'hold-pending' means harvest, review and gate ran and the merge is waiting on the operator. 'idle-blocked' means nothing is in flight and nothing is dispatchable until a ruling lands. A project's ledger may add states; only the supervisor keys on a state name, and the gatekeeper never does (GAL-D34). The entry and exit steps of every state are in the state table in pm-tick.md, and every exit ends at step 9a then 9b (GAL-D40).",
-      "enum": ["idle", "idle-blocked", "dispatched", "indeterminate", "hold-pending", "setup-pending"]
+      "description": "Where the loop is. 'dispatched' means exactly one job is in flight (GAL-D10). 'indeterminate' means a job passed its timeout plus grace without a terminal status and is parked, not running (GAL-D09). 'hold-pending' means harvest, review and gate ran and the merge is waiting on the operator. 'idle-blocked' means nothing is in flight and nothing is dispatchable until a ruling lands. 'seat-wait' means work exists and no job runs, because no coding seat can take it yet, or because the packet waits to be carried on after its seat stopped (GAL-D50): job_id is null, and a packet in flight stays with its runs. A project's ledger may add states; only the supervisor keys on a state name, and the gatekeeper never does (GAL-D34). The entry and exit steps of every state are in the state table in pm-tick.md, and every exit ends at step 9a then 9b (GAL-D40).",
+      "enum": ["idle", "idle-blocked", "dispatched", "indeterminate", "hold-pending", "seat-wait", "setup-pending"]
     },
     "current_packet": { "type": ["string", "null"], "description": "Packet id in flight, e.g. PKT-012. Null when idle." },
     "current_unit": { "type": ["string", "null"], "description": "The plan unit the packet in flight serves, from its Plan unit line; written at 8f beside current_packet and cleared with it. The status snapshot reads it to show the unit in flight (GAL-D44). Null when idle or when the packet serves no unit." },
@@ -36,7 +36,7 @@
       "items": { "$ref": "#/$defs/run" },
       "description": "Every agent job on the current packet, in order, numbered from 1. An entry is added at 8f and completed at 3d. Cleared with current_packet, after the gate receipt has copied it as agent_runs (GAL-D47)."
     },
-    "wake_at": { "$ref": "#/$defs/timestamp", "description": "When the earliest cooling seat is due back, while work waits for a seat. Null otherwise." },
+    "wake_at": { "$ref": "#/$defs/timestamp", "description": "When the loop should look at its seats again: in seat-wait, the earliest reset of a cooling seat, or the time of the tick when the same seat may simply try again. Null in every other state, when every seat waits for the operator, and while a merge hold delays the packet. The gatekeeper fires once it has passed or cannot be read (GAL-D50)." },
 
     "main": { "type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$", "description": "Local integration-branch tip as of the last tick." },
     "origin_gap": {
@@ -97,7 +97,7 @@
     "queued": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Dispatchable packets in order, one line each including any sequencing condition. When nothing is dispatchable the first entry is the supervisor's determination, written fresh every tick after the outstanding-carriage probe (GAL-D32), opening with the project's EMPTY or BLOCKED phrase. The gatekeeper keys on that opening and on nothing else in this file except job_id (GAL-D34)."
+      "description": "Dispatchable packets in order, one line each including any sequencing condition. When nothing is dispatchable the first entry is the supervisor's determination, written fresh every tick after the outstanding-carriage probe (GAL-D32), opening with the project's EMPTY or BLOCKED phrase. The gatekeeper keys on that opening and on nothing else in this file except job_id (GAL-D34) and wake_at (GAL-D50)."
     },
     "parked": {
       "type": "array",

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Runs coding seats, and the gate over their work, in locked-down containers
-  (GAL-D53, SEAT-090 to SEAT-097).
+  (GAL-D49, GAL-D53, SEAT-040 to SEAT-042, SEAT-047 and SEAT-090 to SEAT-097).
 
 .DESCRIPTION
   An agent works on a Docker volume that holds one packet's clone. It never
@@ -17,7 +17,10 @@
     Provision  Clones -Branch at -DispatchTip into the packet's work volume,
                from a read-only mount of this repository's git directory. A
                volume that already holds the packet is kept as it is, so the
-               next seat finds unfinished files in place.
+               next seat finds unfinished files in place. With -Restore, a
+               volume that is gone is made again from the branch and that run's
+               checkpoint. An index.lock left by an ended job is removed, and
+               the output says so. Refused while a container uses the volume.
     Run        Runs -Command in the seat's container, on the work volume, with
                the seat's own home and a network whose only way out is the
                profile's allowlist proxy. Exits with the command's exit code.
@@ -26,13 +29,16 @@
     Checkpoint Saves the unfinished files in the work volume as a commit at
                refs/gal/checkpoint/<packet>/<run>, in a container with no network.
                The branch, the index and the files stay as they were (SEAT-040).
+               A bundle of it is kept in this repository's git directory, at
+               gal/checkpoints/<packet>/<run>.bundle, in case the volume is lost.
+               It is a file and never a ref here, so no push can carry it.
     Return     Bundles the commits after -DispatchTip in a container with no
                network, then imports the bundle.
     Import     Verifies -BundlePath, fetches it to refs/gal/incoming/<packet>,
                checks that it descends from -DispatchTip, then moves -Branch.
                Any failure leaves the branch where it was.
-    Gate       Clones -Branch at -DispatchTip into a fresh volume and runs
-               -Command there with no network and no seat home. New receipts
+    Gate       Clones -Branch at -DispatchTip, and -MainBranch beside it, into a
+               fresh volume and runs -Command there with no network and no seat home. New receipts
                are copied to -ReceiptOut. Exits with the command's exit code.
     Args       Prints the docker arguments of one -Kind as JSON. Runs nothing.
     Check      Validates a JSON argument list (-ArgsPath) for one -Kind.
@@ -77,6 +83,10 @@ param(
 
     # Checkpoint only: the run's number in the cursor.
     [ValidateRange(1, 9999)] [int] $RunNumber = 1,
+    # Provision only: the run whose checkpoint a lost volume is made again from.
+    [ValidateRange(0, 9999)] [int] $Restore = 0,
+    # SWAP 1: the integration branch, which a gate compares the packet with.
+    [string] $MainBranch = 'main',
 
     # The program and its arguments, for Run, Probe and Gate.
     [string[]] $Command,
@@ -321,19 +331,43 @@ function Get-HostGitDir {
     return $dir
 }
 
-# Clones the packet branch into a volume. Prints cloned or existing.
+# Clones the packet branch into a volume, or takes up the volume an earlier run
+# left. $5 is the integration branch, which a gate needs to tell the packet's
+# commits from the rest. $6 and $7 name a checkpoint and its bundle: when the
+# volume does not hold that checkpoint, the volume of the run that made it is
+# gone, so its files are laid out again over the clone (SEAT-041). The checkpoint
+# ref is written last, so an interrupted restore is done again. Prints unlocked
+# when it removed a stale index.lock (SEAT-047), and last: cloned, existing or
+# restored.
 $CloneScript = @'
 set -eu
-g=/usr/bin/git
-if [ -e /work/.git ]; then
-  $g -C /work merge-base --is-ancestor "$2" "refs/heads/$1" || { echo mismatch; exit 3; }
-  echo existing; exit 0
+[ ! -x /usr/bin/git ] || PATH="/usr/bin:$PATH"
+src=$1 work=$2 branch=$3 tip=$4 main=$5 ref=$6 bundle=$7
+g() { git -C "$work" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 "$@"; }
+said=existing
+if [ -e "$work/.git" ]; then
+  g merge-base --is-ancestor "$tip" "refs/heads/$branch" || { echo mismatch; exit 3; }
+  if [ -e "$work/.git/index.lock" ]; then rm -f "$work/.git/index.lock"; echo unlocked; fi
+else
+  [ -z "$(ls -A "$work")" ] || { echo mismatch; exit 3; }
+  git clone -q --no-tags --single-branch -b "$branch" "$src" "$work"
+  g remote remove origin
+  [ "$(g rev-parse HEAD)" = "$tip" ] || { echo mismatch; exit 3; }
+  [ -z "$main" ] || [ "$main" = "$branch" ] || g fetch -q --no-tags "$src" "+refs/heads/$main:refs/heads/$main"
+  said=cloned
 fi
-[ -z "$(ls -A /work)" ] || { echo mismatch; exit 3; }
-$g clone -q --no-tags --single-branch -b "$1" /src /work
-$g -C /work remote remove origin
-[ "$($g -C /work rev-parse HEAD)" = "$2" ] || { echo mismatch; exit 3; }
-echo cloned
+if [ -n "$ref" ] && ! g rev-parse --verify --quiet "$ref^{commit}" >&2; then
+  [ -f "$bundle" ] || { echo nobundle; exit 4; }
+  [ "$(g rev-parse "refs/heads/$branch")" = "$tip" ] || { echo mismatch; exit 3; }
+  g fetch -q --no-tags "$bundle" "+$ref:refs/gal/restoring"
+  [ "$(g rev-parse refs/gal/restoring^)" = "$tip" ] || { echo mismatch; exit 3; }
+  g read-tree --reset -u refs/gal/restoring
+  g read-tree "$tip"
+  g update-ref "$ref" refs/gal/restoring
+  g update-ref -d refs/gal/restoring
+  said=restored
+fi
+echo "$said"
 '@.Replace("`r`n", "`n")
 
 # Saves every unfinished file as one commit on top of the branch tip. It works in
@@ -359,12 +393,29 @@ g update-ref "$ref" "$commit" 0000000000000000000000000000000000000000
 echo "$commit"
 '@.Replace("`r`n", "`n")
 
+# Only a job that has ended leaves its volume to anyone else.
+function Assert-Free([string] $Volume) {
+    $busy = @((Invoke-Tool 'docker' @('ps', '--quiet', '--filter', "volume=$Volume")).Out | Where-Object { $_ })
+    if ($busy.Count -gt 0) { Stop-Seat $ExitRefused "a container still works on $Volume; nothing was changed" }
+}
+
+function Get-CheckpointPath([int] $Run) { return Join-Path -Path (Get-HostGitDir) -ChildPath "gal/checkpoints/$Packet/$Run.bundle" }
+
 function New-Clone([string] $Volume, [string] $VolumeKind) {
     if ((Get-BranchTip) -cne $DispatchTip) { Stop-Seat $ExitRefused "branch '$Branch' is not at -DispatchTip $DispatchTip" }
+    $main = if ($VolumeKind -ceq 'gate') { $MainBranch } else { '' }
+    $ref = ''
+    $bundle = ''
+    if ($VolumeKind -ceq 'work') {
+        Assert-Free $Volume
+        if ($Restore -gt 0) { $ref = "refs/gal/checkpoint/$Packet/$Restore"; $bundle = "/src/gal/checkpoints/$Packet/$Restore.bundle" }
+    }
     $null = Invoke-Tool 'docker' @('volume', 'create', '--label', "gal.project=$Project", '--label', "gal.packet=$Packet", '--label', "gal.kind=$VolumeKind", $Volume)
-    $r = Invoke-GitBox $Volume (Get-HostGitDir) @('sh', '-c', $CloneScript, 'clone', $Branch, $DispatchTip) -AllowFailure
+    $r = Invoke-GitBox $Volume (Get-HostGitDir) @('sh', '-c', $CloneScript, 'clone', '/src', '/work', $Branch, $DispatchTip, $main, $ref, $bundle) -AllowFailure
     if ($r.Code -eq 3) { Stop-Seat $ExitRefused "volume $Volume holds something other than '$Branch' from $DispatchTip" }
+    if ($r.Code -eq 4) { Stop-Seat $ExitRefused "neither $Volume nor $(Get-CheckpointPath $Restore) holds the checkpoint of run $Restore, so its unfinished work is lost (SEAT-041)" }
     if ($r.Code -ne 0) { Stop-Seat $ExitEngine "clone into $Volume exited $($r.Code): $($r.Said)" }
+    if ($r.Out -ccontains 'unlocked') { Write-Line "removed a stale index.lock from $Volume (SEAT-047)" }
     return $r.Out[-1]
 }
 
@@ -393,8 +444,8 @@ function Start-Proxy {
 }
 
 # Copies a container's stdout to a file as bytes, up to a limit.
-function Export-Bundle([string] $Volume, [string] $OutPath) {
-    $argv = New-ContainerArg 'git' $Volume '' @('/usr/bin/git', '-C', '/work', 'bundle', 'create', '-', "^$DispatchTip", "refs/heads/$Branch")
+function Export-Bundle([string] $Volume, [string] $OutPath, [string[]] $What) {
+    $argv = New-ContainerArg 'git' $Volume '' (@('/usr/bin/git', '-C', '/work', 'bundle', 'create', '-') + $What)
     Assert-ContainerArg 'git' $argv
     $psi = [System.Diagnostics.ProcessStartInfo]::new('docker')
     foreach ($a in $argv) { $psi.ArgumentList.Add($a) }
@@ -410,7 +461,7 @@ function Export-Bundle([string] $Volume, [string] $OutPath) {
     try {
         while (($n = $p.StandardOutput.BaseStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
             $total += $n
-            if ($total -gt $limit) { $p.Kill($true); Stop-Seat $ExitRefused "the returned bundle is larger than $MaxBundleMB MB; branch '$Branch' did not move" }
+            if ($total -gt $limit) { $p.Kill($true); Stop-Seat $ExitRefused "the returned bundle is larger than $MaxBundleMB MB; nothing was taken from it" }
             $file.Write($buffer, 0, $n)
         }
     } finally { $file.Dispose() }
@@ -504,13 +555,18 @@ if ((Invoke-HostGit @('rev-parse', '--git-dir') -AllowFailure).Code -ne 0) { Sto
 Assert-Branch
 if ($Action -ceq 'Checkpoint') {
     if ((Invoke-Tool 'docker' @('volume', 'inspect', $workVolume) -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused "work volume $workVolume does not exist; there is nothing to save" }
-    $busy = @((Invoke-Tool 'docker' @('ps', '--quiet', '--filter', "volume=$workVolume")).Out | Where-Object { $_ })
-    if ($busy.Count -gt 0) { Stop-Seat $ExitRefused "a container still works on $workVolume; nothing was saved" }
+    Assert-Free $workVolume
     $ref = "refs/gal/checkpoint/$Packet/$RunNumber"
+    $kept = Get-CheckpointPath $RunNumber
     $r = Invoke-GitBox $workVolume '' @('sh', '-c', $CheckpointScript, 'checkpoint', '/work', $Branch, $ref) -AllowFailure
     if ($r.Code -ne 0) { Stop-Seat $ExitEngine "the checkpoint exited $($r.Code): $($r.Said)" }
     if ($r.Out[-1] -ceq 'clean') { Write-Line "nothing unfinished in $workVolume"; exit 0 }
     if ($r.Out[-1] -cnotmatch '^[0-9a-f]{40}$') { Stop-Seat $ExitEngine "the checkpoint did not name its commit: $($r.Said)" }
+    if (-not (Test-Path -LiteralPath $kept -PathType Leaf)) {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $kept)
+        $null = Export-Bundle $workVolume "$kept.part" @("^$($r.Out[-1])^", $ref)
+        Move-Item -LiteralPath "$kept.part" -Destination $kept
+    }
     Write-Line "checkpoint $ref is $($r.Out[-1])"
     exit 0
 }
@@ -534,7 +590,7 @@ switch -CaseSensitive ($Action) {
         $path = if ($BundlePath) { $BundlePath } else { Join-Path -Path ([System.IO.Path]::GetTempPath()) -ChildPath "gal-$Project-$Packet-$([guid]::NewGuid().ToString('N')).bundle" }
         $path = [System.IO.Path]::GetFullPath($path, (Get-Location).ProviderPath)
         if (Test-Path -LiteralPath $path) { Stop-Seat $ExitRefused "$path exists; refusing to overwrite it" }
-        $size = Export-Bundle $workVolume $path
+        $size = Export-Bundle $workVolume $path @("^$DispatchTip", "refs/heads/$Branch")
         Write-Line "bundle $path ($size bytes)"
         Import-Bundle $path
         exit 0
