@@ -594,12 +594,31 @@ Describe 'Hostile paths in a returned bundle (harness F7, family RTN)' {
     # built with plumbing: no file ever touches the test machine's disk.
     function Add-Files($Pair, [string[]] $Names) {
       $w = $Pair.Work
-      $blob = ('x' | & git -C $w hash-object -w --stdin)
+      $tmp = Join-Path $TestDrive ('blob-' + [guid]::NewGuid().ToString('N'))
+      [System.IO.File]::WriteAllText($tmp, "x`n")
+      $blob = "$(& git -C $w hash-object -w -- $tmp)".Trim()
       $held = @(& git -C $w cat-file -p 'HEAD^{tree}')
       $rows = @($held) + @($Names | ForEach-Object { "100644 blob $blob`t$_" })
       $sorted = @($rows | Sort-Object { ($_ -split "`t", 2)[1] } -CaseSensitive)
-      $tree = (($sorted -join "`n") | & git -C $w mktree)
-      $commit = (& git -C $w commit-tree $tree -p HEAD -m 'agent: files')
+      # mktree gets its stdin as raw bytes, because a PowerShell pipe or a
+      # Start-Process redirect rewrites the line ends to CRLF on Windows and
+      # the carriage return joins the name.
+      $psi = [System.Diagnostics.ProcessStartInfo]::new()
+      $psi.FileName = 'git'
+      foreach ($a in @('-C', $w, 'mktree')) { $psi.ArgumentList.Add($a) }
+      $psi.RedirectStandardInput = $true
+      $psi.RedirectStandardOutput = $true
+      $psi.RedirectStandardError = $true
+      $proc = [System.Diagnostics.Process]::Start($psi)
+      $bytes = [System.Text.Encoding]::UTF8.GetBytes(($sorted -join "`n") + "`n")
+      $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+      $proc.StandardInput.Close()
+      $treeOut = $proc.StandardOutput.ReadToEnd()
+      $treeErr = $proc.StandardError.ReadToEnd()
+      $proc.WaitForExit()
+      $proc.ExitCode | Should -Be 0 -Because $treeErr
+      $tree = $treeOut.Trim()
+      $commit = "$(& git -C $w commit-tree $tree -p HEAD -m 'agent: files')".Trim()
       & git -C $w update-ref refs/heads/agent/PKT-001 $commit 2>$null
       & git -C $w bundle create -q $Pair.Bundle "^$($Pair.Base)" refs/heads/agent/PKT-001 2>$null
     }
