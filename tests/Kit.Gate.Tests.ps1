@@ -603,3 +603,173 @@ Describe 'Gate working-tree parse' {
     Test-Receipt $r.Text | Should -BeTrue
   }
 }
+
+Describe 'Gate hardening: steps that lie (F6)' {
+
+  It 'GTE-010: a failing command followed by a passing one fails the step' {
+    $repo = New-ScratchRepo 'f6-semicolon'
+    $steps = New-StepsFile 'f6-semicolon' @(@{ name = 'two'; blocking = $true; run = '& git nonsense-subcommand-xyz; & git --version' })
+    $r = Invoke-Gate $repo @{ StepsFile = $steps }
+    $r.Exit | Should -Be 1 -Because $r.Output
+    ($r.Receipt.steps | Where-Object { $_.name -eq 'two' }).passed | Should -BeFalse
+    $r.Receipt.all_passed | Should -BeFalse
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+
+  It 'GTE-011: a failing command piped into a passing one fails the step' {
+    $repo = New-ScratchRepo 'f6-pipe'
+    $steps = New-StepsFile 'f6-pipe' @(@{ name = 'piped'; blocking = $true; run = '& git nonsense-subcommand-xyz | & git --version' })
+    $r = Invoke-Gate $repo @{ StepsFile = $steps }
+    $r.Exit | Should -Be 1 -Because $r.Output
+    ($r.Receipt.steps | Where-Object { $_.name -eq 'piped' }).passed | Should -BeFalse
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+
+  It 'GTE-012: a step holding exit 0 cannot end the gate; the later steps run and the receipt is written' {
+    $repo = New-ScratchRepo 'f6-exit'
+    $steps = New-StepsFile 'f6-exit' @(
+      @{ name = 'escapes'; blocking = $true; run = 'exit 0' },
+      @{ name = 'after'; blocking = $true; run = '& git nonsense-subcommand-xyz' }
+    )
+    $r = Invoke-Gate $repo @{ StepsFile = $steps }
+    $r.Exit | Should -Be 1 -Because 'the failing step after the exit must still run and fail the gate'
+    @($r.Receipt.steps | Where-Object { $_.name -eq 'after' }).Count | Should -Be 1
+    ($r.Receipt.steps | Where-Object { $_.name -eq 'after' }).passed | Should -BeFalse
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+}
+
+Describe 'Gate hardening: the receipt is bound to the run (F5)' {
+
+  It 'GTE-013: the gate prints the sha256 of the exact receipt bytes it wrote' {
+    $repo = New-ScratchRepo 'f5-hash'
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps }
+    $r.Exit | Should -Be 0
+    $r.Output | Should -Match "RECEIPT sha256=([0-9a-f]{64}) file=$($r.Id)\.json"
+    $null = $r.Output -match "RECEIPT sha256=([0-9a-f]{64}) file=$($r.Id)\.json"
+    $bytes = [System.IO.File]::ReadAllBytes((Join-Path $repo "$receiptsPrefix$($r.Id).json"))
+    $disk = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    $Matches[1] | Should -BeExactly $disk -Because 'a receipt rewritten after the gate exits must no longer match the printed hash'
+  }
+}
+
+Describe 'Gate hardening: lookalike receipt folders (F10)' {
+
+  It 'GTE-014: an untracked file under a receipts-dir lookalike with an invisible character counts as dirty' {
+    $repo = New-ScratchRepo 'f10-dirty'
+    $fake = Join-Path $repo "docs/gate-receipts$([char]0x200B)"
+    $null = New-Item -ItemType Directory -Force -Path $fake
+    [System.IO.File]::WriteAllText((Join-Path $fake 'smuggled.txt'), "x`n")
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps }
+    $r.Exit | Should -Be 1 -Because 'the prefix test must compare ordinally, not by culture'
+    $r.Receipt.preconditions.working_tree_clean | Should -BeFalse
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+}
+
+Describe 'Gate hardening: reviews with duplicate keys (F11)' {
+
+  It 'GTE-015: a review whose findings key appears twice is refused, so a blocking finding cannot vanish' {
+    $p = New-PacketRepo 'f11-dup'
+    $tip = Invoke-Git $p.Repo rev-parse HEAD
+    $blocking = (ConvertTo-Json -InputObject @(New-Finding 'blocking' 'open' $true '') -Depth 5 -Compress)
+    $clean = ConvertTo-Json -InputObject (New-Review $tip) -Depth 6 -Compress
+    # The same object with findings stated twice: blocking first, empty last.
+    $dup = $clean -replace '"findings":\[\]', ("`"findings`":$blocking,`"findings`":[]")
+    $dup | Should -Match '"findings".*"findings"'
+    $r = Invoke-PacketGate $p $p.Runs @{ GAL_REVIEWS = "[$dup]" }
+    $review = $r.Receipt.steps | Where-Object { $_.name -eq 'cross-vendor-review' }
+    $review.passed | Should -BeFalse -Because 'ConvertFrom-Json keeps the last duplicate key, hiding the blocking finding'
+    $review.note | Should -Match 'twice'
+    $r.Exit | Should -Be 1
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+}
+
+Describe 'Gate hardening: re-cut commits must carry the same change (F8)' {
+
+  It 'GTE-016: a cherry-pick trailer naming an owned sha passes only when the patch is identical' {
+    $p = New-PacketRepo 'f8-recut'
+    # A commit with DIFFERENT content, a forged trailer naming run 1's commit,
+    # and the seat's author name.
+    [System.IO.File]::WriteAllText((Join-Path $p.Repo 'evil.txt'), "different content`n")
+    Invoke-Git $p.Repo add -- evil.txt
+    Invoke-Git $p.Repo commit -q -m "add evil`n`n(cherry picked from commit $($p.A1))" '--author=GAL agent (codex-a) <agent@gal.invalid>'
+    $forged = Invoke-Git $p.Repo rev-parse HEAD
+    $runs = @($p.Runs[0], (New-Run 2 'gemini-a' $p.A2 $p.B1 'ended'))
+    $r = Invoke-PacketGate $p $runs
+    Assert-Refused $r "belongs to no run"
+  }
+
+  It 'GTE-016b (positive control): a true re-cut of an owned commit still passes' {
+    $p = New-PacketRepo 'f8-true'
+    # A branch re-cut from the same base: cherry-pick -x copies run 1's first
+    # commit with the identical patch, the trailer and the seat's author.
+    Invoke-Git $p.Repo switch -q -c agent/recut $p.Cut
+    $null = Invoke-Git $p.Repo cherry-pick -x $p.A1
+    $tip = Invoke-Git $p.Repo rev-parse HEAD
+    $runs = @(New-Run 1 'codex-a' $p.Cut $p.A1 'quota')
+    $vars = @{ GAL_PACKET = 'PKT-050'; GAL_AGENT_RUNS = (ConvertTo-Json -InputObject @($runs) -Depth 5 -Compress); GAL_REVIEWS = (ConvertTo-Json -InputObject @(New-Review $tip) -Depth 6 -Compress) }
+    $r = Invoke-Gate $p.Repo @{ StepsFile = $passSteps } $vars
+    $r.Receipt.preconditions.agent_runs_cover_packet | Should -BeTrue -Because $r.Receipt.agent_runs_problem
+  }
+}
+
+Describe 'Gate hardening: what an agent may write (F3, N1, N2)' {
+
+  It 'GTE-017: an agent commit that adds a stray file under the receipts directory is refused (N1)' {
+    $p = New-PacketRepo 'n1-stray'
+    [System.IO.File]::WriteAllText((Join-Path $p.Repo 'docs/gate-receipts/evil.bin'), "payload`n")
+    Invoke-Git $p.Repo add -- docs/gate-receipts/evil.bin
+    Invoke-Git $p.Repo commit -q -m 'stray' '--author=GAL agent (gemini-a) <agent@gal.invalid>'
+    $tip = Invoke-Git $p.Repo rev-parse HEAD
+    $runs = @($p.Runs[0], (New-Run 2 'gemini-a' $p.A2 $tip 'ended'))
+    $r = Invoke-PacketGate $p $runs
+    Assert-Refused $r 'receipts directory'
+  }
+
+  It 'GTE-018: an agent commit that touches the ledger is refused (N2)' {
+    $p = New-PacketRepo 'n2-ledger'
+    [System.IO.File]::WriteAllText((Join-Path $p.Repo 'docs/DECISIONS.md'), "### FORGED-ENTRY: forged`nDecider: Operator`n")
+    Invoke-Git $p.Repo add -- docs/DECISIONS.md
+    Invoke-Git $p.Repo commit -q -m 'ledger' '--author=GAL agent (gemini-a) <agent@gal.invalid>'
+    $tip = Invoke-Git $p.Repo rev-parse HEAD
+    $runs = @($p.Runs[0], (New-Run 2 'gemini-a' $p.A2 $tip 'ended'))
+    $vars = @{ GAL_PACKET = 'PKT-050'; GAL_AGENT_RUNS = (ConvertTo-Json -InputObject @($runs) -Depth 5 -Compress); GAL_REVIEWS = (ConvertTo-Json -InputObject @(New-Review $tip) -Depth 6 -Compress) }
+    $r = Invoke-Gate $p.Repo @{ StepsFile = $passSteps; AgentSealedPaths = @('docs/DECISIONS.md', 'scripts/') } $vars
+    Assert-Refused $r 'sealed'
+  }
+
+  It 'GTE-019: an agent commit that adds a supervisor-shaped receipt is refused (F3)' {
+    $p = New-PacketRepo 'f3-forged'
+    [System.IO.File]::WriteAllText((Join-Path $p.Repo 'docs/gate-receipts/deadbeef0000.json'), '{"schema":"gal-gate-receipt-v2","generated_by":{"role":"supervisor"},"all_passed":true,"packet":"PKT-999"}')
+    Invoke-Git $p.Repo add -- docs/gate-receipts/deadbeef0000.json
+    Invoke-Git $p.Repo commit -q -m 'forged receipt' '--author=GAL agent (gemini-a) <agent@gal.invalid>'
+    $tip = Invoke-Git $p.Repo rev-parse HEAD
+    $runs = @($p.Runs[0], (New-Run 2 'gemini-a' $p.A2 $tip 'ended'))
+    $r = Invoke-PacketGate $p $runs
+    Assert-Refused $r 'receipts directory'
+  }
+
+  It 'GTE-019b (positive control): an agent commit that adds its own agent receipt still passes' {
+    $p = New-PacketRepo 'n1-own'
+    [System.IO.File]::WriteAllText((Join-Path $p.Repo 'docs/gate-receipts/PKT-050.agent.json'), '{"status":"complete"}')
+    Invoke-Git $p.Repo add -- docs/gate-receipts/PKT-050.agent.json
+    Invoke-Git $p.Repo commit -q -m 'agent receipt' '--author=GAL agent (gemini-a) <agent@gal.invalid>'
+    $tip = Invoke-Git $p.Repo rev-parse HEAD
+    $runs = @($p.Runs[0], (New-Run 2 'gemini-a' $p.A2 $tip 'ended'))
+    $r = Invoke-PacketGate $p $runs
+    $r.Receipt.preconditions.agent_runs_cover_packet | Should -BeTrue -Because $r.Receipt.agent_runs_problem
+  }
+
+  It 'GTE-020: a tree whose receipts directory holds an unlawful name fails the gate, whoever committed it (N1)' {
+    $repo = New-ScratchRepo 'n1-tree'
+    [System.IO.File]::WriteAllText((Join-Path $repo 'docs/gate-receipts/not-a-receipt.txt'), "x`n")
+    Invoke-Git $repo add -A
+    Invoke-Git $repo commit -q -m 'stray in receipts dir'
+    $r = Invoke-Gate $repo @{ StepsFile = $passSteps }
+    $r.Exit | Should -Be 1
+    $r.Receipt.preconditions.receipts_dir_contents_lawful | Should -BeFalse
+    Test-Receipt $r.Text | Should -BeTrue
+  }
+}

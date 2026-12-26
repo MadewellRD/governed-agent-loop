@@ -21,7 +21,7 @@ BeforeDiscovery {
     @{ ProfileName = 'codex'; Case = 'failed-bad-request'; Outcome = 'failed'; Status = 'ready'; Reading = '' }
     @{ ProfileName = 'codex'; Case = 'failed-says-limit'; Outcome = 'failed'; Status = 'ready'; Reading = '' }
     @{ ProfileName = 'antigravity'; Case = 'exhausted'; Outcome = 'quota'; Status = 'cooling'; Reading = 'empty' }
-    @{ ProfileName = 'antigravity'; Case = 'exhausted'; Outcome = 'transient'; Status = 'ready'; Reading = 'open' }
+    @{ ProfileName = 'antigravity'; Case = 'exhausted'; Outcome = 'quota'; Status = 'cooling'; Reading = 'open' }
     @{ ProfileName = 'antigravity'; Case = 'auth-401'; Outcome = 'auth'; Status = 'disabled'; Reading = 'open' }
     @{ ProfileName = 'antigravity'; Case = 'transient-500'; Outcome = 'transient'; Status = 'ready'; Reading = 'open' }
     @{ ProfileName = 'antigravity'; Case = 'failed-bad-request'; Outcome = 'failed'; Status = 'ready'; Reading = 'open' }
@@ -808,5 +808,74 @@ Describe 'Taking up a packet again (SEAT-041, SEAT-047)' {
     (Invoke-Sh 'Clone' $p.Src @($p.Src, $p.Two, 'agent/PKT-001', $p.Tip, 'main', '', '')).Out[-1] | Should -BeExactly 'cloned'
     @(& git -C $p.Two for-each-ref --format='%(refname)' refs/heads) -join '|' | Should -BeExactly 'refs/heads/agent/PKT-001|refs/heads/main'
     $text | Should -Match "if \(\`$VolumeKind -ceq 'gate'\) \{ \`$MainBranch \}"
+  }
+}
+
+Describe 'The classifier on misread quota shapes (harness F4, family CLS)' {
+
+  BeforeAll {
+    # The recorded quota reading with its windows rewritten, so every quota
+    # shape the vendor can hand back is tried against the same recorded job.
+    function Edit-Reading($Job, [scriptblock] $Change) {
+      $r = Get-Reading $Job '' | ConvertFrom-Json -AsHashtable
+      & $Change $r
+      return (ConvertTo-Json -InputObject $r -Depth 6 -Compress)
+    }
+  }
+
+  It 'CLS-010: a window at 99.6 percent is quota, not billing, and cools to its reset' {
+    $job = New-Job 'codex-a' 'codex' 'quota-weekly'
+    $r = Invoke-Classify $job (Edit-Reading $job { param($x) $x.windows[0].used_percent = 99.6 })
+    $r.Exit | Should -Be 0 -Because $r.Said
+    $r.Json.outcome | Should -BeExactly 'quota' -Because 'a vendor refusal at 99.6 percent is a quota, not a payment problem'
+    $r.Json.seat_status.status | Should -BeExactly 'cooling'
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -BeExactly '2026-12-29T20:52:22Z'
+  }
+
+  It 'CLS-011: a full window with no reset time is quota, cooling for the fallback window' {
+    $job = New-Job 'codex-a' 'codex' 'quota-weekly'
+    $r = Invoke-Classify $job (Edit-Reading $job { param($x) $x.windows[0].resets_at = $null })
+    $r.Json.outcome | Should -BeExactly 'quota' -Because $r.Out
+    $r.Json.seat_status.status | Should -BeExactly 'cooling'
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -BeExactly '2026-12-25T11:00:00Z'
+  }
+
+  It 'CLS-012: a full window whose reset already passed is quota, cooling for the fallback window' {
+    $job = New-Job 'codex-a' 'codex' 'quota-weekly'
+    $r = Invoke-Classify $job (Edit-Reading $job { param($x) $x.windows[0].resets_at = '2026-12-25T05:00:00Z' })
+    $r.Json.outcome | Should -BeExactly 'quota' -Because $r.Out
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -BeExactly '2026-12-25T11:00:00Z'
+  }
+
+  It 'CLS-013: a reset far in the future cools only to the ceiling, never for years' {
+    $job = New-Job 'codex-a' 'codex' 'quota-weekly'
+    $r = Invoke-Classify $job (Edit-Reading $job { param($x) $x.windows[0].resets_at = '2099-01-01T00:00:00Z' })
+    $r.Json.outcome | Should -BeExactly 'quota' -Because $r.Out
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -BeExactly '2027-01-02T06:00:00Z'
+  }
+
+  It 'CLS-014: an empty reading falls back to the stored usage before calling anything billing' {
+    $seats = [ordered]@{ 'codex-a' = (New-Used 99.8 '2026-12-26T00:00:00Z') }
+    $job = New-Job 'codex-a' 'codex' 'billing-quota-code' @() {} $seats
+    $r = Invoke-Classify $job (Get-Reading $job '')
+    $r.Json.outcome | Should -BeExactly 'quota' -Because 'the stored usage shows a near-full window, so the refusal is quota'
+    $r.Json.seat_status.status | Should -BeExactly 'cooling'
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -BeExactly '2026-12-26T00:00:00Z'
+  }
+
+  It 'CLS-015 (negative control): no window evidence anywhere still reads as billing and disables' {
+    $job = New-Job 'codex-a' 'codex' 'billing-credits'
+    $r = Invoke-Classify $job (Get-Reading $job '')
+    $r.Json.outcome | Should -BeExactly 'billing'
+    $r.Json.seat_status.status | Should -BeExactly 'disabled'
+  }
+
+  It 'CLS-016: a Gemini RESOURCE_EXHAUSTED with open windows cools for the fallback window instead of retrying (F4)' {
+    $job = New-Job 'gemini-a' 'antigravity' 'exhausted'
+    $r = Invoke-Classify $job (Get-Reading $job 'open')
+    $r.Json.outcome | Should -BeExactly 'quota' -Because 'RESOURCE_EXHAUSTED is the vendor saying quota, not a blip to retry'
+    $r.Json.seat_status.status | Should -BeExactly 'cooling'
+    ConvertTo-Stamp $r.Json.seat_status.cooldown_until | Should -BeExactly '2026-12-25T11:00:00Z'
+    Test-SeatStatus $r.Json.seat_status 'gemini-a' | Should -BeTrue
   }
 }

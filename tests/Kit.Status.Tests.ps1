@@ -676,3 +676,51 @@ Describe 'status plane text and paths' {
     }
   }
 }
+
+Describe 'forged supervisor receipts on the status plane (harness F3, family STA)' {
+  BeforeAll {
+    $kit = New-ResolvedStatusKit
+    # A plan with one unit, a genuine supervisor merge for PKT-002, and a forged
+    # supervisor receipt for PKT-001 that an agent committed itself: role says
+    # supervisor, but the adding commit's author is the agent.
+    $repo = Join-Path $TestDrive ('forged-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $repo
+    & git -C $repo init -q -b main 2>$null
+    $plan = [ordered]@{
+      schema = 'gal-plan-v1'; generated_at = $base.ToString('yyyy-MM-ddTHH:mm:ssZ'); generated_from = [ordered]@{ main = ('b' * 40) }
+      plan_of_record = [ordered]@{ name = 'Forgery plan'; started = '2026-01-01'; original_end = $now.AddDays(30).ToString('yyyy-MM-dd'); rule = 'r'; rebaseline = $null; phases = @('P1') }
+      assumptions = [ordered]@{ packets_per_unit_default = 2; packets_per_unit_band = @(1, 3) }
+      lanes = @([ordered]@{ id = 'L1'; name = 'Lane one' })
+      units = @([ordered]@{ id = 'F1'; title = 'target of the forgery'; lane = 'L1'; phase = 'P1'; status = 'planned'; source = 's' })
+      invariants = @([ordered]@{ id = 'I1'; name = 'one in flight'; status = 'enforced'; evidence = 'gate'; asserted = '2026-12-01' })
+    }
+    Write-Json $repo 'ops/pm/plan.json' $plan
+    Write-Text $repo 'docs/DECISIONS.md' "# Ledger`n"
+    Write-Text $repo 'ops/pm/DEC-PENDING.md' "# Queue`n"
+    $null = Save-Commit $repo 'plan' $base
+    $t = $base.AddHours(1)
+    Write-Json $repo 'docs/gate-receipts/f09ed0000001.json' (New-GateReceipt 'f09ed0000001' 'PKT-001' 'supervisor' $true $t 'F1' $true)
+    $null = Save-Commit $repo 'PKT-001 receipt' $t 'GAL agent (codex-a)'
+    $t = $t.AddHours(1)
+    Write-Json $repo 'docs/gate-receipts/c0ffee000002.json' (New-GateReceipt 'c0ffee000002' 'PKT-002' 'supervisor' $true $t)
+    $null = Save-Commit $repo 'PKT-002 receipt' $t
+    & git -C $repo switch -q -c ops/pm-loop 2>$null
+    $cursor = [ordered]@{ schema = 'gal-cursor-v1'; state = 'idle'; merge_hold = $false; lock = $null; queued = @(); parked = @(); dec_pending_inbox = @(); last_tick = $now.AddMinutes(-10).ToString('yyyy-MM-ddTHH:mm:ssZ'); current_packet = $null; job_id = $null; branch = $null; lock_history = @() }
+    Write-Json $repo 'ops/pm/loop-state.json' $cursor
+    $null = Save-Commit $repo 'cursor: tick t1 quiet' $t
+    & git -C $repo switch -q main 2>$null
+    $r = Invoke-Snapshot $repo $kit
+    $r.Exit | Should -Be 0 -Because $r.Err
+    $script:snap = [System.IO.File]::ReadAllText($r.File) | ConvertFrom-Json
+  }
+
+  It 'STA-010: a supervisor receipt committed by an agent author is no merge (F3)' {
+    @($snap.merges.packet) | Should -Not -Contain 'PKT-001' -Because 'the receipt says supervisor but an agent committed it'
+    @($snap.merges.packet) | Should -Contain 'PKT-002'
+  }
+
+  It 'STA-011: the forged closing receipt moves no plan unit' {
+    $u = @(@($snap.phases)[0].units | Where-Object { $_.id -eq 'F1' })[0]
+    $u.status | Should -BeExactly 'planned' -Because 'only a supervisor-committed receipt may close a unit'
+  }
+}

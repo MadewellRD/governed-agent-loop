@@ -184,6 +184,35 @@ function Get-FullReset($Reading, $At) {
     return ($full | Sort-Object | Select-Object -Last 1)
 }
 
+# Quota evidence for a vendor refusal (harness F4). A window near full in the
+# reading, or in the stored usage when the reading carries no windows at all,
+# says the refusal is a quota and names its reset when a sane one exists. A
+# vendor can hand back 99.6 percent, a missing or past reset, or no windows,
+# at the very moment a seat is truly used up; none of those shapes may turn a
+# cooling seat into a disabled one.
+$QuotaNearPercent = 95
+function Get-QuotaEvidence($Reading, $OldUsage, $At) {
+    $rows = @(Get-Field $Reading 'windows' | Where-Object { $_ })
+    if ($rows.Count -eq 0 -and $null -ne $OldUsage) { $rows = @($OldUsage['windows'] | Where-Object { $_ }) }
+    $near = @($rows | Where-Object { [double]$_.used_percent -ge $QuotaNearPercent })
+    $resets = @($near | Where-Object { $_.resets_at -and (Get-Utc $_.resets_at) -gt $At } | ForEach-Object { Get-Utc $_.resets_at })
+    return [pscustomobject]@{
+        Near  = ($near.Count -gt 0)
+        Reset = $(if ($resets.Count -gt 0) { ($resets | Sort-Object | Select-Object -Last 1) } else { $null })
+    }
+}
+# When a quota cools a seat: the evidenced reset, else a fallback of five hours
+# (the smallest real window), and never past the ceiling of eight days, so a
+# reset the vendor misprints as years away cannot park a seat for years.
+$QuotaFallbackMinutes = 300
+$QuotaCeilingMinutes = 11520
+function Get-QuotaCool($Evidence, $Clock) {
+    $until = if ($null -ne $Evidence.Reset) { $Evidence.Reset } else { $Clock.AddMinutes($QuotaFallbackMinutes) }
+    $cap = $Clock.AddMinutes($QuotaCeilingMinutes)
+    if ($until -gt $cap) { return $cap }
+    return $until
+}
+
 # ---------------------------------------------------------------------------
 # Reading a seat's home. This runs inside the seat's container, prints one line
 # and copies out only the fields below: no login, account, id or message text.
@@ -619,6 +648,7 @@ if ($ran) {
 }
 $at = if ($null -ne (Get-Field $reading 'at')) { Get-Utc $reading.at } else { $clock }
 $fullReset = Get-FullReset $reading $at
+$quotaEvidence = Get-QuotaEvidence $reading $old['usage'] $at
 $evidence.full_until = Format-Utc $fullReset
 if ($null -ne $reading) { $evidence.reading_at = Format-Utc $at }
 
@@ -639,7 +669,7 @@ function Get-Fault {
         if ($null -eq $fault) { return 'failed' }
         $evidence.code = $fault.code
         $evidence.http_status = $fault.http_status
-        if ($fault.code -ceq 'usage_limit_exceeded') { if ($null -ne $fullReset) { return 'quota' } else { return 'billing' } }
+        if ($fault.code -ceq 'usage_limit_exceeded') { if ($quotaEvidence.Near) { return 'quota' } else { return 'billing' } }
         if ($fault.http_status -eq 401 -or $fault.code -ceq 'unauthorized') { return 'auth' }
         if ($fault.http_status -eq 429 -or $fault.http_status -ge 500) { return 'transient' }
         if ($fault.code -cin 'server_overloaded', 'internal_server_error') { return 'transient' }
@@ -651,7 +681,7 @@ function Get-Fault {
     if ($null -eq $agyError) { return 'failed' }
     $evidence.code = Get-Field $agyError 'status'
     $evidence.http_status = Get-Field $agyError 'error_code'
-    if ($evidence.code -ceq 'RESOURCE_EXHAUSTED') { if ($null -ne $fullReset) { return 'quota' } else { return 'transient' } }
+    if ($evidence.code -ceq 'RESOURCE_EXHAUSTED') { return 'quota' }
     if ($evidence.code -ceq 'UNAUTHENTICATED' -or $evidence.http_status -eq 401) { return 'auth' }
     if ($evidence.http_status -eq 429 -or $evidence.http_status -ge 500 -or $evidence.code -cin 'UNAVAILABLE', 'INTERNAL') { return 'transient' }
     return 'failed'
@@ -673,7 +703,10 @@ $spend = $false
 # A run that never started, or was stopped, leaves the seat as it was.
 if (-not $ran) { $new = $old }
 # A proven fault counts for the seat even when the packet itself was finished.
-if ($fault -ceq 'quota') { $new = New-Status 'cooling' $fullReset 'vendor' 'quota: a usage window is full' $usage }
+if ($fault -ceq 'quota') {
+    $why = if ($quotaEvidence.Near) { 'quota: a usage window is full' } else { 'quota: the vendor said the quota is exhausted' }
+    $new = New-Status 'cooling' (Get-QuotaCool $quotaEvidence $clock) 'vendor' $why $usage
+}
 elseif ($fault -ceq 'billing') { $new = New-Status 'disabled' $null $null 'billing: the vendor refused use and no usage window is full' $usage }
 elseif ($fault -ceq 'auth') { $new = New-Status 'disabled' $null $null 'auth: the vendor refused the login' $usage }
 elseif ($outcome -ceq 'transient') {
@@ -687,7 +720,7 @@ if ($ran -and $new.status -ceq 'ready' -and -not $config.credits) {
     $on = (Get-Field $reading 'credits_on') -eq $true
     if ($null -ne $fullReset) {
         $spend = $true
-        $new = New-Status 'cooling' $fullReset 'vendor' 'credits: a usage window is full and this seat may not use paid credits' $usage
+        $new = New-Status 'cooling' (Get-QuotaCool ([pscustomobject]@{ Near = $true; Reset = $fullReset }) $clock) 'vendor' 'credits: a usage window is full and this seat may not use paid credits' $usage
     } elseif ($on) {
         $spend = $true
         $new = New-Status 'cooling' $clock.AddSeconds($RetrySeconds) 'retry' 'credits: paid credits were switched on for a seat that may not use them' $usage

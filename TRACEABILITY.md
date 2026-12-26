@@ -79,3 +79,4 @@ A new ledger entry lands with its row in the same change.
 | GAL-D53 | `scripts/seat-container.template.ps1` | Runs coding seats, and the gate over their work, in locked-down containers | operative |  |
 | GAL-D54 | `scripts/prompt-pin.template.ps1` | What a tick takes from disk must be what -Ref holds | operative |  |
 | GAL-D55 | `scripts/status-snapshot.template.ps1` | It informs the operator; nothing in the loop reads it | operative |  |
+| GAL-D56 | `scripts/tick-lock.template.ps1` | a steal always moves the reflog | operative |  |
