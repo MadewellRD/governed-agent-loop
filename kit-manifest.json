@@ -46,6 +46,7 @@
     { "kit": "docs/METHOD.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator; not copied." },
     { "kit": "docs/FAILURE-LOG.md", "target": null, "branch": null, "kind": "doc", "note": "The reference record the ledger cites; not copied." },
     { "kit": "docs/specs/SEAT-ROTATION.md", "target": null, "branch": null, "kind": "doc", "note": "The frozen normative spec for seat rotation (plan SEATROT); not copied." },
+    { "kit": "docs/specs/HARNESS-H00-DRL1.md", "target": null, "branch": null, "kind": "doc", "note": "H00/DRL-1 drill report for the harness plan (GALHARN); not copied." },
     { "kit": "LICENSE", "target": null, "branch": null, "kind": "doc", "note": "The kit's licence; not copied." },
     { "kit": "kit-manifest.json", "target": null, "branch": null, "kind": "kit-only", "note": "This file." },
     { "kit": "protocol/kit-manifest.schema.json", "target": null, "branch": null, "kind": "kit-only", "note": "The schema for this file." },
