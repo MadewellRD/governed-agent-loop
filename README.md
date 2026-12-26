@@ -70,6 +70,11 @@ exist.
   decisions park in a queue; the operator disposes on their own cadence
 ```
 
+The sketch is the shape, not the protocol. The protocol of record numbers its
+steps 0 to 9: a prompt-pin check (GAL-D45) and a setup gate run ahead of the
+harvest, and bookkeeping carries between merge and dispatch. `protocol/pm-tick.md`
+is authoritative.
+
 Three properties make this different from a cron job that runs an agent:
 
 **The supervisor is the only dispatcher.** Agents never poll, never discover work,
@@ -165,16 +170,22 @@ queue is append-only intake and closure lives only in the ledger.
 | `docs/FAILURE-LOG.md` | The incidents that produced each rule, with dates and hashes. |
 | `docs/specs/SEAT-ROTATION.md` | The frozen spec for rotating Codex and Gemini coding seats under a Claude PM. Everything but the live drill is in the kit. |
 | `docs/DECISIONS.md` | The portable decisions, generalized from the reference implementation. |
+| `GOVERNANCE.md` | The kit's own governance profile: hard invariants, the authority model, and the gate of record. |
+| `TRACEABILITY.md` | One row per ledger ruling, naming the artifact that enforces it or marking it advisory (GAL-D42). kit-check refuses a ruling without its row. |
+| `kit-manifest.json` | The one path table (GAL-D38): every tracked file classified by exactly one entry, enforced by kit-check. |
 | `protocol/pm-tick.md` | The supervisor protocol, step by step. The protocol of record. |
 | `protocol/packet-TEMPLATE.md` | The unit of work: scope, criteria, invariants, tests, branch. |
 | `protocol/loop-state.schema.json` | The cursor. One mutable record of where the loop is. |
 | `protocol/gate-receipt.schema.json` | The evidence contract, v2 self-attesting. |
 | `protocol/review.schema.json` | A review as a record: who reviewed which tip, and what became of each finding. |
 | `prompts/agent-rules.md` | The rules file setup places as `AGENTS.md`. Every coding agent reads it, and so does the supervisor. |
-| `prompts/` | The six stored prompts: gatekeeper, supervisor, decision session, both watchdogs, status. |
+| `prompts/agent-dispatch.md` | The dispatch contract: how the supervisor builds one agent run from the packet, the seat, its profile and the rules. Read at dispatch, step 8 of the tick. |
+| `prompts/` | The six stored prompts: gatekeeper, supervisor, decision digest, both watchdogs, status. |
 | `scripts/gate.template.ps1` | The gate skeleton. The binding rule is the load-bearing part. |
 | `scripts/setup-loop.template.ps1` | Arming: tool paths, credentials, execution profile, policy. |
 | `scripts/kit-check.ps1` | The kit's own gate: structural checks that run on every pull request to this repository. Not copied into a target. |
+| `scripts/test.ps1` | The kit's contract tests: the Pester suite under `tests/` at pinned module versions. Runs beside kit-check on every pull request; a skipped test counts as a failure. Not copied into a target. |
+| `scripts/prompt-pin.template.ps1` | Pins the supervisor's stored prompt by SHA-256 and verifies the pin against main; a tick refuses to run on a drifted prompt (GAL-D45). |
 | `scripts/status-snapshot.template.ps1` | The status plane: a read-only rendering, deterministic given the clock, of the tree into one JSON document, with provenance shas on every section. It includes the seat scoreboard. |
 | `scripts/status-validate.template.ps1` | Gates publication of a snapshot: schema plus semantic checks, and the seat scoreboard computed a second time; the status task refuses to publish on failure. |
 | `protocol/plan.schema.json` | The plan of record: every unit of work, its lane and phase, its status, its evidence, its conflicts. Countable, under the gate. |
@@ -183,6 +194,8 @@ queue is append-only intake and closure lives only in the ledger.
 | `scripts/seat-dispatch.template.ps1` | Builds the exact agent command from the packet, the seat and its profile, and refuses unsafe settings. |
 | `scripts/seats.template.ps1` | Says what an ended job proves about its seat, which seat comes next and whether it can work now, saves unfinished work, reads the wake-up time, and checks that each login is mounted only by its own seat (GAL-D48 to GAL-D50). |
 | `scripts/seat-container.template.ps1` | Runs that command in a locked-down container and brings the commits back (GAL-D53). |
+| `container/` | The seat image: Dockerfile, git guard and egress proxy. One image serves every coding seat, and `seat-container` runs dispatches in it (GAL-D53). |
+| `scripts/seat-live-check.ps1` | Proves the seat container against a real Docker engine and the dispatch rules against the real agent CLIs. The kit's own check, not copied into a target. |
 | `protocol/status-snapshot.schema.json` | The snapshot contract the page renders and the validator enforces. |
 | `status/build-status.template.html` | The build-status page: fixed renderer over the snapshot, investor first. The status task republishes it with a new snapshot beside it; it never writes HTML. |
 | `prompts/status.prompt.md` | The status task: republishes the build-status page from a fresh validated snapshot. |
@@ -198,7 +211,10 @@ the operator guide to what you need, the first install step by step, a normal
 day, and how to stop or recover. The short version:
 
 1. Read `SWAP-POINTS.md` and fill in the ten project-specific values.
-2. Copy `protocol/` and `scripts/` into your target repo under `ops/pm/`.
+2. Resolve the kit into the target: protocol files and schemas into the loop
+   home (default `ops/pm/`), scripts as resolved `.ps1` files into `scripts/`,
+   the seat container files under the loop home, and the agent rules as
+   `AGENTS.md`. The placement table in the setup skill is authoritative.
 3. Run the setup script to arm the execution substrate: resolve the agent binary,
    bind the credential, set the execution profile, verify the gate can run
    unattended.
@@ -223,12 +239,16 @@ asks only the questions that genuinely differ, and verifies the result.
 
 The kit asks adopters to gate their work, so it gates its own. A change to
 the kit lands by branch and pull request, never by a direct push to `main`.
-`scripts/kit-check.ps1` runs on every pull request and must pass: it checks
+`scripts/kit-check.ps1` and the contract tests under `tests/`, run by
+`scripts/test.ps1`, run on every pull request and must pass. kit-check checks
 the structure the kit promises, including the seven ledger fields in order,
 contiguous failure-log numbering, that every GAL-D, LOOP, DEFECT, INV, GATE,
 RED and AUDIT id resolves (another repository's ids are written `ref:D97`), that every placeholder a prompt uses is one the setup skill
-collects, that no `---` sits directly under text, that no em dash and no
-credential-shaped string is tracked, and that every JSON file parses. A
+collects, that every tracked file is classified by exactly one
+`kit-manifest.json` entry (GAL-D38), that every ruling has its
+`TRACEABILITY.md` row (GAL-D42), that no `---` sits directly under text, that
+no em or en dash and no credential-shaped string is tracked, and that every
+JSON file parses. A
 reviewer then reads the diff against the reference implementation's own
 record before `main` moves.
 
@@ -275,6 +295,11 @@ validated.
 
 **Binding**: the hash that ties a receipt to a tree, computed over the tracked file
 list with the receipts directory excluded.
+
+**Seat**: one agent login the loop may dispatch under, with its place in the
+pool order, its model and its effort. An exhausted seat hands its packet to the
+next seat with the partial work kept, and comes back after its reset. The spec
+is `docs/specs/SEAT-ROTATION.md`.
 
 **Hold**: an operator-set flag that interposes between the gate and the merge. A
 held tick still harvests, reviews and gates, then stops.
