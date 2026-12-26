@@ -504,14 +504,14 @@ Describe 'The gate refuses a packet that rewrote the sealed scripts (harness F2,
     Get-ChildItem -LiteralPath $TestDrive -Recurse -Force -File | Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }
   }
 
-  It 'CNT-010: a packet that edits scripts/ is refused before any container starts (F2)' {
+  It 'CNT-001: a packet that edits scripts/ is refused before any container starts (F2)' {
     $p = New-SealedRepo $true
     $r = Invoke-Driver @{ Action = 'Gate'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Branch = 'agent/PKT-001'; DispatchTip = $p.Tip; Command = @('pwsh') } $p.Repo
     $r.Exit | Should -Be 90 -Because $r.Out
     $r.Out | Should -Match 'sealed'
   }
 
-  It 'CNT-011 (positive control): a packet that leaves scripts/ alone passes the seal check' {
+  It 'CNT-002 (positive control): a packet that leaves scripts/ alone passes the seal check' {
     $p = New-SealedRepo $false
     $r = Invoke-Driver @{ Action = 'Gate'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Branch = 'agent/PKT-001'; DispatchTip = $p.Tip; Command = @('pwsh') } $p.Repo
     $r.Out | Should -Not -Match 'sealed' -Because 'with untouched scripts the gate must get as far as the engine'
@@ -549,25 +549,25 @@ Describe 'The RECEIPT line a gate prints is verified against the copied receipt 
     }
   }
 
-  It 'CNT-012 (positive control): a receipt that hashes to the printed line verifies' {
+  It 'CNT-003 (positive control): a receipt that hashes to the printed line verifies' {
     $text = '{"all_passed":true}'
     $r = Invoke-Echo @('noise', "RECEIPT sha256=$(Get-Hex $text) file=abcdefabcdef.json") @{ 'abcdefabcdef.json' = $text }
     $r.Exit | Should -Be 0 -Because $r.Out
   }
 
-  It 'CNT-013: a gate that printed no RECEIPT line is refused' {
+  It 'CNT-004: a gate that printed no RECEIPT line is refused' {
     $r = Invoke-Echo @('RESULT: PASS') @{ 'abcdefabcdef.json' = '{}' }
     $r.Exit | Should -Be 90
     $r.Out | Should -Match 'RECEIPT'
   }
 
-  It 'CNT-014: a receipt rewritten after the gate printed its hash is refused (F5)' {
+  It 'CNT-005: a receipt rewritten after the gate printed its hash is refused (F5)' {
     $r = Invoke-Echo @("RECEIPT sha256=$(Get-Hex '{"all_passed":false}') file=abcdefabcdef.json") @{ 'abcdefabcdef.json' = '{"all_passed":true}' }
     $r.Exit | Should -Be 90
     $r.Out | Should -Match 'rewritten|hash'
   }
 
-  It 'CNT-015: a RECEIPT line naming a file the volume does not hold is refused' {
+  It 'CNT-006: a RECEIPT line naming a file the volume does not hold is refused' {
     $text = '{"all_passed":true}'
     $r = Invoke-Echo @("RECEIPT sha256=$(Get-Hex $text) file=feedfeedfeed.json") @{ 'abcdefabcdef.json' = $text }
     $r.Exit | Should -Be 90

@@ -6,7 +6,8 @@ one git ref. Every acquisition writes a fresh commit object, never a commit that
 already exists, so two concurrent writers can never both succeed by writing the
 same value, a steal always moves the reflog, and a crashed owner's release can
 never delete a lock it no longer holds. Those three failures are real in the
-bare-update-ref form this script replaces (harness case family LCK, finding F1).
+bare-update-ref form this script replaces (harness case family LCK, finding F1;
+adopted as GAL-D56).
 
 Actions, exactly one per call:
 

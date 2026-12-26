@@ -730,7 +730,7 @@ Describe 'Gate hardening: what an agent may write (F3, N1, N2)' {
 
   It 'GTE-018: an agent commit that touches the ledger is refused (N2)' {
     $p = New-PacketRepo 'n2-ledger'
-    [System.IO.File]::WriteAllText((Join-Path $p.Repo 'docs/DECISIONS.md'), "### D99: forged`nDecider: Operator`n")
+    [System.IO.File]::WriteAllText((Join-Path $p.Repo 'docs/DECISIONS.md'), "### FORGED-ENTRY: forged`nDecider: Operator`n")
     Invoke-Git $p.Repo add -- docs/DECISIONS.md
     Invoke-Git $p.Repo commit -q -m 'ledger' '--author=GAL agent (gemini-a) <agent@gal.invalid>'
     $tip = Invoke-Git $p.Repo rev-parse HEAD
