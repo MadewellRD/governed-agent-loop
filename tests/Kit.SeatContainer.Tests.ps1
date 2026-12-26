@@ -483,7 +483,7 @@ Describe 'The gate refuses a packet that rewrote the sealed scripts (harness F2,
     # main holds the gate script; the packet branch rewrites it.
     function New-SealedRepo([bool] $Tamper) {
       $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
-      $repo = Join-Path $TestDrive "sealed-$id"
+      $repo = Join-Path $TestDrive "ctl-$id"
       & git init -q -b main $repo 2>$null
       $null = New-Item -ItemType Directory -Force -Path (Join-Path $repo 'scripts')
       [System.IO.File]::WriteAllText((Join-Path $repo 'scripts/gate.ps1'), "exit 1`n")
@@ -514,7 +514,7 @@ Describe 'The gate refuses a packet that rewrote the sealed scripts (harness F2,
   It 'CNT-002 (positive control): a packet that leaves scripts/ alone passes the seal check' {
     $p = New-SealedRepo $false
     $r = Invoke-Driver @{ Action = 'Gate'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Branch = 'agent/PKT-001'; DispatchTip = $p.Tip; Command = @('pwsh') } $p.Repo
-    $r.Out | Should -Not -Match 'sealed' -Because 'with untouched scripts the gate must get as far as the engine'
+    $r.Out | Should -Not -Match 'rewrote the sealed path' -Because 'with untouched scripts the gate must get as far as the engine'
   }
 }
 
@@ -590,11 +590,18 @@ Describe 'Hostile paths in a returned bundle (harness F7, family RTN)' {
       & git clone -q --single-branch -b agent/PKT-001 $repo $work 2>$null
       return [pscustomobject]@{ Repo = $repo; Work = $work; Base = (& git -C $repo rev-parse main); Bundle = (Join-Path $TestDrive "$id.bundle") }
     }
+    # The hostile names cannot exist in a Windows checkout, so the commit is
+    # built with plumbing: no file ever touches the test machine's disk.
     function Add-Files($Pair, [string[]] $Names) {
-      foreach ($n in $Names) { [System.IO.File]::WriteAllText((Join-Path $Pair.Work $n), "x`n") }
-      & git -C $Pair.Work add -A 2>$null
-      & git -C $Pair.Work commit -q -m 'agent: files' 2>$null
-      & git -C $Pair.Work bundle create -q $Pair.Bundle "^$($Pair.Base)" refs/heads/agent/PKT-001 2>$null
+      $w = $Pair.Work
+      $blob = ('x' | & git -C $w hash-object -w --stdin)
+      $held = @(& git -C $w cat-file -p 'HEAD^{tree}')
+      $rows = @($held) + @($Names | ForEach-Object { "100644 blob $blob`t$_" })
+      $sorted = @($rows | Sort-Object { ($_ -split "`t", 2)[1] } -CaseSensitive)
+      $tree = (($sorted -join "`n") | & git -C $w mktree)
+      $commit = (& git -C $w commit-tree $tree -p HEAD -m 'agent: files')
+      & git -C $w update-ref refs/heads/agent/PKT-001 $commit 2>$null
+      & git -C $w bundle create -q $Pair.Bundle "^$($Pair.Base)" refs/heads/agent/PKT-001 2>$null
     }
     function Import-Hostile($Pair) {
       return Invoke-Driver @{ Action = 'Import'; Packet = 'PKT-001'; Branch = 'agent/PKT-001'; DispatchTip = $Pair.Base; BundlePath = $Pair.Bundle } $Pair.Repo

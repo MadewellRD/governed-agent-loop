@@ -48,7 +48,15 @@ BeforeAll {
     foreach ($k in $stamp.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $stamp[$k]) }
     try {
       $aged = (& git -C $Repo commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m "pm-tick-lock acquire crashed-tick $old backdated").Trim()
-    } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+    } finally {
+      # PowerShell passes $null to a .NET string parameter as an empty string,
+      # which on Windows leaves the variable set and empty, and git then fails
+      # every later commit with an empty ident. Remove the variable instead.
+      foreach ($k in $saved.Keys) {
+        if ($null -eq $saved[$k] -or $saved[$k] -eq '') { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+        else { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+      }
+    }
     & git -C $Repo update-ref $ref $aged $r.Json.value 2>$null
     return $aged
   }
