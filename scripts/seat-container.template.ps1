@@ -111,6 +111,9 @@ param(
     # SWAP 3: receipts directory, repo-relative.
     [string] $ReceiptsDir = 'docs/gate-receipts',
     [string] $ReceiptOut,
+    # Gate only: paths the packet may not rewrite, because the gate and the loop
+    # run them from the repository (harness F2, N2).
+    [string[]] $GateSealedPaths = @('scripts/'),
     # Gate only: the review records of the packet, one JSON file per reviewer.
     [string[]] $Review,
     # Run only: the plan unit the packet serves, and whether it completes it.
@@ -425,6 +428,23 @@ function Get-CheckpointPath([int] $Run) { return Join-Path -Path (Get-HostGitDir
 # (gate-receipt.schema.json). Only a receipt this packet added may be replaced that
 # way: the gate runs agent-written code, so a change it makes to a review, or to a
 # receipt that is on the integration branch, never leaves the volume.
+function Get-Sha256Hex([string] $Text) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text))).Replace('-', '').ToLowerInvariant()) } finally { $sha.Dispose() }
+}
+
+# A gate that passed printed 'RECEIPT sha256=<hex> file=<name>' for the receipt
+# it wrote. The receipt in the volume must still hash to that line, so a step
+# that rewrites the receipt after the gate's verdict is caught (harness F5).
+function Assert-ReceiptEcho([string[]] $GateOut, [string[]] $Names, [scriptblock] $Read) {
+    $echo = @($GateOut | Where-Object { $_ -cmatch '^RECEIPT sha256=[0-9a-f]{64} file=.+$' }) | Select-Object -Last 1
+    if (-not $echo) { Stop-Seat $ExitRefused 'the gate passed but printed no RECEIPT line, so its receipt cannot be verified' }
+    $null = $echo -cmatch '^RECEIPT sha256=([0-9a-f]{64}) file=(.+)$'
+    $hash = $Matches[1]; $file = $Matches[2]
+    if ($Names -cnotcontains $file) { Stop-Seat $ExitRefused "the gate printed a RECEIPT line for $file, which the volume does not hold" }
+    if ((Get-Sha256Hex (& $Read $file)) -cne $hash) { Stop-Seat $ExitRefused "receipt $file does not hash to the RECEIPT line the gate printed; it was rewritten after the verdict" }
+}
+
 function Copy-GateReceipt([string[]] $Names, [scriptblock] $Read, [string] $OutDir) {
     $dir = $ReceiptsDir.TrimEnd('/')
     $atTip = @((Invoke-HostGit @('ls-tree', '--name-only', $DispatchTip, "$dir/")).Out | ForEach-Object { ($_ -split '/')[-1] })
@@ -537,6 +557,18 @@ function Import-Bundle([string] $Path) {
     if ($fetch.Code -ne 0) { Stop-Seat $ExitRefused "the bundle did not fetch: $($fetch.Said); $kept" }
     if ((Invoke-HostGit @('rev-parse', '--verify', $incoming)).Out[0] -cne $tip) { Stop-Seat $ExitRefused "$incoming is not the bundle's tip; $kept" }
     if ((Invoke-HostGit @('merge-base', '--is-ancestor', $DispatchTip, $incoming) -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused "the returned history does not descend from $DispatchTip; $kept, and the refused tip stays at $incoming" }
+    # A path no Windows checkout can hold would wedge every later worktree add on
+    # the host, so it is refused before the branch moves (harness F7).
+    $bad = @()
+    $seen = @{}
+    foreach ($f in @((Invoke-HostGit @('ls-tree', '-r', '--name-only', $incoming)).Out | Where-Object { $_ })) {
+        foreach ($seg in ($f -split '/')) {
+            if ($seg -cmatch '[<>:"|?*\x00-\x1f]' -or $seg -cmatch '[. ]$' -or $seg -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$') { $bad += $f; break }
+        }
+        $k = $f.ToLowerInvariant()
+        if ($seen.ContainsKey($k) -and $seen[$k] -cne $f) { $bad += $f } else { $seen[$k] = $f }
+    }
+    if ($bad.Count -gt 0) { Stop-Seat $ExitRefused "the bundle holds paths no Windows checkout can hold: $(@($bad | Select-Object -First 3) -join ', '); $kept" }
     # Compare and swap: refused if the branch moved since the check above.
     if ((Invoke-HostGit @('update-ref', '-m', "seat-container: $Packet", "refs/heads/$Branch", $tip, $DispatchTip) -AllowFailure).Code -ne 0) { Stop-Seat $ExitRefused "'$Branch' moved during the import; $kept" }
     $count = (Invoke-HostGit @('rev-list', '--count', "$DispatchTip..$tip")).Out[0]
@@ -668,18 +700,27 @@ switch -CaseSensitive ($Action) {
         exit 0
     }
     'Gate' {
+        # The gate must judge the packet with main's own scripts. A packet that
+        # rewrote a sealed path would be judged by code it wrote itself, so it
+        # is refused before any container starts (harness F2).
+        foreach ($sealed in @($GateSealedPaths | Where-Object { $_ })) {
+            $d = Invoke-HostGit @('diff', '--quiet', "refs/heads/$MainBranch", $DispatchTip, '--', $sealed) -AllowFailure
+            if ($d.Code -ne 0) { Stop-Seat $ExitRefused "the packet rewrote the sealed path '$sealed', which the gate and the loop run; refuse the packet instead of judging it with its own code" }
+        }
         $volume = "gal-$Project-gate-$Packet-$($DispatchTip.Substring(0, 8))-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         $null = New-Clone $volume 'gate'
         $argv = New-ContainerArg 'gate' $volume '' $Command
         Assert-ContainerArg 'gate' $argv
-        & docker @argv
+        $gateOut = @(& docker @argv 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
+        $gateOut | ForEach-Object { [Console]::Out.WriteLine($_) }
         if ($code -eq 125) { Stop-Seat $ExitEngine 'docker could not start the container' }
         if ($ReceiptOut) {
             $dir = $ReceiptsDir.TrimEnd('/')
             $names = @((Invoke-GitBox $volume '' @('ls', '-1', "/work/$dir") -AllowFailure).Out | Where-Object { $_ -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.json$' })
             $read = { param($n) (Invoke-GitBox $volume '' @('head', '-c', '1000000', "/work/$dir/$n")).Out -join "`n" }
             if ((Copy-GateReceipt $names $read $ReceiptOut) -eq 0) { Stop-Seat $ExitRefused "the gate exited $code and wrote no receipt" }
+            if ($code -eq 0) { Assert-ReceiptEcho $gateOut $names $read }
         }
         Write-Line "gate ended with exit code $code"
         exit $code

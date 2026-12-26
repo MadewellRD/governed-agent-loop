@@ -474,3 +474,157 @@ Describe 'The host never runs git in a work volume (SEAT-095)' {
     @($lines | Where-Object { $_ -cmatch 'Invoke-HostGit' -and $_ -cmatch '/work|Volume' }) -join '; ' | Should -BeNullOrEmpty
   }
 }
+
+Describe 'The gate refuses a packet that rewrote the sealed scripts (harness F2, family CNT)' {
+
+  BeforeAll {
+    $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Kit Test'
+    $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'kit-test@example.invalid'
+    # main holds the gate script; the packet branch rewrites it.
+    function New-SealedRepo([bool] $Tamper) {
+      $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+      $repo = Join-Path $TestDrive "sealed-$id"
+      & git init -q -b main $repo 2>$null
+      $null = New-Item -ItemType Directory -Force -Path (Join-Path $repo 'scripts')
+      [System.IO.File]::WriteAllText((Join-Path $repo 'scripts/gate.ps1'), "exit 1`n")
+      [System.IO.File]::WriteAllText((Join-Path $repo 'a.txt'), "one`n")
+      & git -C $repo add -A 2>$null; & git -C $repo commit -q -m main 2>$null
+      & git -C $repo switch -q -c agent/PKT-001 2>$null
+      if ($Tamper) { [System.IO.File]::WriteAllText((Join-Path $repo 'scripts/gate.ps1'), "exit 0`n") }
+      [System.IO.File]::WriteAllText((Join-Path $repo 'b.txt'), "two`n")
+      & git -C $repo add -A 2>$null; & git -C $repo commit -q -m agent 2>$null
+      $tip = & git -C $repo rev-parse HEAD
+      & git -C $repo switch -q main 2>$null
+      return [pscustomobject]@{ Repo = $repo; Tip = $tip }
+    }
+  }
+
+  AfterAll {
+    Remove-Item Env:GIT_AUTHOR_NAME, Env:GIT_COMMITTER_NAME, Env:GIT_AUTHOR_EMAIL, Env:GIT_COMMITTER_EMAIL
+    Get-ChildItem -LiteralPath $TestDrive -Recurse -Force -File | Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }
+  }
+
+  It 'CNT-010: a packet that edits scripts/ is refused before any container starts (F2)' {
+    $p = New-SealedRepo $true
+    $r = Invoke-Driver @{ Action = 'Gate'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Branch = 'agent/PKT-001'; DispatchTip = $p.Tip; Command = @('pwsh') } $p.Repo
+    $r.Exit | Should -Be 90 -Because $r.Out
+    $r.Out | Should -Match 'sealed'
+  }
+
+  It 'CNT-011 (positive control): a packet that leaves scripts/ alone passes the seal check' {
+    $p = New-SealedRepo $false
+    $r = Invoke-Driver @{ Action = 'Gate'; Image = $digest; Packet = 'PKT-001'; Seat = 'codex-a'; Branch = 'agent/PKT-001'; DispatchTip = $p.Tip; Command = @('pwsh') } $p.Repo
+    $r.Out | Should -Not -Match 'sealed' -Because 'with untouched scripts the gate must get as far as the engine'
+  }
+}
+
+Describe 'The RECEIPT line a gate prints is verified against the copied receipt (harness F5, family CNT)' {
+
+  BeforeAll {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($driver, [ref]$null, [ref]$null)
+    $take = 'Write-Line', 'Stop-Seat', 'Get-Sha256Hex', 'Assert-ReceiptEcho'
+    $found = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -cin $take }, $true))
+    $found.Count | Should -Be $take.Count -Because 'the driver must define Get-Sha256Hex and Assert-ReceiptEcho (F5)'
+    $script:checker = Join-Path $TestDrive 'receipt-echo.ps1'
+    [System.IO.File]::WriteAllText($checker, (@(
+          'param([string[]] $GateOut, [string] $From)'
+          '$ErrorActionPreference = "Stop"; Set-StrictMode -Version Latest'
+          '$ExitRefused = 90; $ExitEngine = 91'
+          @($found | ForEach-Object { $_.Extent.Text })
+          '$names = @(Get-ChildItem -LiteralPath $From -File | ForEach-Object Name | Sort-Object)'
+          '$read = { param($n) ([System.IO.File]::ReadAllText((Join-Path $From $n)) -split "`n") -join "`n" }'
+          'Assert-ReceiptEcho $GateOut $names $read'
+          '"verified"; exit 0'
+        ) -join "`n"))
+    function Invoke-Echo([string[]] $GateOut, [hashtable] $Files) {
+      $from = Join-Path $TestDrive ('echo-' + [guid]::NewGuid().ToString('N'))
+      $null = New-Item -ItemType Directory -Path $from
+      foreach ($k in $Files.Keys) { [System.IO.File]::WriteAllText((Join-Path $from $k), $Files[$k]) }
+      $out = & pwsh -NoProfile -Command "& '$checker' -GateOut @($(@($GateOut | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ',')) -From '$from'; exit `$LASTEXITCODE" 2>&1 | ForEach-Object { "$_" }
+      return [pscustomobject]@{ Exit = $LASTEXITCODE; Out = (@($out) -join "`n") }
+    }
+    function Get-Hex([string] $Text) {
+      $sha = [System.Security.Cryptography.SHA256]::Create()
+      try { return ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text))).Replace('-', '').ToLowerInvariant()) } finally { $sha.Dispose() }
+    }
+  }
+
+  It 'CNT-012 (positive control): a receipt that hashes to the printed line verifies' {
+    $text = '{"all_passed":true}'
+    $r = Invoke-Echo @('noise', "RECEIPT sha256=$(Get-Hex $text) file=abcdefabcdef.json") @{ 'abcdefabcdef.json' = $text }
+    $r.Exit | Should -Be 0 -Because $r.Out
+  }
+
+  It 'CNT-013: a gate that printed no RECEIPT line is refused' {
+    $r = Invoke-Echo @('RESULT: PASS') @{ 'abcdefabcdef.json' = '{}' }
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'RECEIPT'
+  }
+
+  It 'CNT-014: a receipt rewritten after the gate printed its hash is refused (F5)' {
+    $r = Invoke-Echo @("RECEIPT sha256=$(Get-Hex '{"all_passed":false}') file=abcdefabcdef.json") @{ 'abcdefabcdef.json' = '{"all_passed":true}' }
+    $r.Exit | Should -Be 90
+    $r.Out | Should -Match 'rewritten|hash'
+  }
+
+  It 'CNT-015: a RECEIPT line naming a file the volume does not hold is refused' {
+    $text = '{"all_passed":true}'
+    $r = Invoke-Echo @("RECEIPT sha256=$(Get-Hex $text) file=feedfeedfeed.json") @{ 'abcdefabcdef.json' = $text }
+    $r.Exit | Should -Be 90
+  }
+}
+
+Describe 'Hostile paths in a returned bundle (harness F7, family RTN)' {
+
+  BeforeAll {
+    $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Kit Test'
+    $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'kit-test@example.invalid'
+    function New-HostilePair {
+      $id = [guid]::NewGuid().ToString('N').Substring(0, 8)
+      $repo = Join-Path $TestDrive "hhost-$id"
+      $work = Join-Path $TestDrive "hwork-$id"
+      & git init -q -b main $repo 2>$null
+      [System.IO.File]::WriteAllText((Join-Path $repo 'a.txt'), "one`n")
+      & git -C $repo add -A 2>$null; & git -C $repo commit -q -m initial 2>$null
+      & git -C $repo branch agent/PKT-001 2>$null
+      & git clone -q --single-branch -b agent/PKT-001 $repo $work 2>$null
+      return [pscustomobject]@{ Repo = $repo; Work = $work; Base = (& git -C $repo rev-parse main); Bundle = (Join-Path $TestDrive "$id.bundle") }
+    }
+    function Add-Files($Pair, [string[]] $Names) {
+      foreach ($n in $Names) { [System.IO.File]::WriteAllText((Join-Path $Pair.Work $n), "x`n") }
+      & git -C $Pair.Work add -A 2>$null
+      & git -C $Pair.Work commit -q -m 'agent: files' 2>$null
+      & git -C $Pair.Work bundle create -q $Pair.Bundle "^$($Pair.Base)" refs/heads/agent/PKT-001 2>$null
+    }
+    function Import-Hostile($Pair) {
+      return Invoke-Driver @{ Action = 'Import'; Packet = 'PKT-001'; Branch = 'agent/PKT-001'; DispatchTip = $Pair.Base; BundlePath = $Pair.Bundle } $Pair.Repo
+    }
+    function Get-HostileTip($Pair) { return (& git -C $Pair.Repo rev-parse agent/PKT-001) }
+  }
+
+  AfterAll {
+    Remove-Item Env:GIT_AUTHOR_NAME, Env:GIT_COMMITTER_NAME, Env:GIT_AUTHOR_EMAIL, Env:GIT_COMMITTER_EMAIL
+    Get-ChildItem -LiteralPath $TestDrive -Recurse -Force -File | Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }
+  }
+
+  It 'RTN-010: a bundle holding <Label> is refused and the branch does not move (F7)' -ForEach @(
+    @{ Label = 'a reserved device name'; Names = @('aux.txt') }
+    @{ Label = 'a reserved name in another case'; Names = @('CoM3.md') }
+    @{ Label = 'a forbidden character'; Names = @('bad:name.txt') }
+    @{ Label = 'a trailing dot'; Names = @('note.') }
+    @{ Label = 'a case collision'; Names = @('Case.txt', 'case.txt') }
+  ) {
+    $p = New-HostilePair
+    Add-Files $p $Names
+    $r = Import-Hostile $p
+    $r.Exit | Should -Be 90 -Because $r.Out
+    Get-HostileTip $p | Should -BeExactly $p.Base -Because 'a refused bundle must leave the branch'
+  }
+
+  It 'RTN-011 (positive control): plain names still import' {
+    $p = New-HostilePair
+    Add-Files $p @('fine.txt', 'docs/also-fine.md'.Split('/')[-1])
+    $r = Import-Hostile $p
+    $r.Exit | Should -Be 0 -Because $r.Out
+  }
+}
