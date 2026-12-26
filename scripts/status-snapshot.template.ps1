@@ -178,12 +178,17 @@ foreach ($path in @(G @('ls-tree', '--name-only', $MainRef, $receiptsDir))) {
     if ($path -notmatch '\.json$') { continue }
     try { $r = (Show $MainRef $path) | ConvertFrom-Json } catch { continue }
     if ($null -eq $r) { continue }
-    $added = @(G @('log', $MainRef, '--diff-filter=A', '--format=%H|%ct', '--', $path)) | Select-Object -Last 1
+    $added = @(G @('log', $MainRef, '--diff-filter=A', '--format=%H|%ct|%an', '--', $path)) | Select-Object -Last 1
     if (-not $added) { continue }
-    $ap = $added -split '\|'
+    $ap = $added -split '\|', 3
     $entry = [pscustomobject]@{ path = $path; r = $r; sha = $ap[0]; at = (FromUnix $ap[1]) }
     if ($path -match '/(PKT-[\w-]+)\.agent\.json$') { $agentReceipts[$Matches[1]] = $entry }
-    elseif ($r.schema -eq 'gal-gate-receipt-v2') { $gateReceipts += $entry }
+    elseif ($r.schema -eq 'gal-gate-receipt-v2') {
+        # A gate receipt an agent committed itself is a forgery whatever its role
+        # field says: it is not evidence of a merge and moves no unit (harness F3).
+        if ($ap[2] -like 'GAL agent (*') { continue }
+        $gateReceipts += $entry
+    }
 }
 
 # A merge is a supervisor gate receipt on main that passed and names a packet.

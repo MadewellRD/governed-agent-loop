@@ -71,6 +71,11 @@ param(
     # The vendor of the model that acts as supervisor.
     [string] $SupervisorVendor = 'anthropic',
 
+    # Paths no agent commit may touch, exact file or trailing-slash prefix.
+    # The ledger, because a forged entry can authorize a seat (harness N2), and
+    # the scripts, because an edited gate must never reach the merge (F2).
+    [string[]] $AgentSealedPaths = @('{{SP:8:LEDGER_PATH}}', 'scripts/'),
+
     # Report a dirty working tree as a precondition failure (fail closed) or
     # merely record it. The reference fails closed.
     [bool]   $DirtyTreeIsFailure = $true,
@@ -131,7 +136,7 @@ function Get-DirtyPaths {
             if ($i -lt $records.Count -and $records[$i]) { $paths.Add($records[$i].Replace('\','/')) }
         }
     }
-    return ,@($paths | Where-Object { -not $_.StartsWith($receiptsDirNorm) })
+    return ,@($paths | Where-Object { -not $_.StartsWith($receiptsDirNorm, [System.StringComparison]::Ordinal) })
 }
 $dirtyPaths = Get-DirtyPaths
 $workingTreeDirty = $dirtyPaths.Count -gt 0
@@ -147,7 +152,7 @@ function Get-ManifestLines {
         $tab = $l.IndexOf("`t")
         if ($tab -lt 0) { continue }
         $path = $l.Substring($tab + 1).Replace('\','/')
-        if ($path.StartsWith($Exclude)) { continue }
+        if ($path.StartsWith($Exclude, [System.StringComparison]::Ordinal)) { continue }
         $l
     }
     $arr = @($kept)
@@ -231,9 +236,32 @@ $quotedReceiptPaths = @(foreach ($l in (@($stagedRaw) + @($headRaw))) {
     if ($tab -lt 0) { continue }
     $p = $l.Substring($tab + 1)
     if ($p.Length -lt 2 -or -not ($p.StartsWith('"') -and $p.EndsWith('"'))) { continue }
-    if ((ConvertFrom-GitQuotedPath $p).Replace('\','/').StartsWith($receiptsDirNorm)) { $p }
+    if ((ConvertFrom-GitQuotedPath $p).Replace('\','/').StartsWith($receiptsDirNorm, [System.StringComparison]::Ordinal)) { $p }
 })
 $preconditions['receipts_paths_unquoted'] = $quotedReceiptPaths.Count -eq 0
+
+# The binding excludes everything under the receipts directory, so a file there
+# is bound by nothing. Only the shapes the protocol itself writes may exist
+# (harness N1): gate receipts, agent receipts, reviews, and the directory's own
+# README and keep-file. Anything else fails the gate, whoever committed it.
+$lawfulReceiptNames = @(
+    '^[0-9a-f]{12}\.json$'
+    '^[A-Za-z0-9][\w.-]*\.agent\.json$'
+    '^[A-Za-z0-9][\w.-]*\.review\.(md|json)$'
+    '^README\.md$'
+    '^\.gitkeep$'
+)
+$unlawfulReceiptPaths = @(foreach ($l in (@($stagedRaw) + @($headRaw))) {
+    if (-not $l) { continue }
+    $tab = $l.IndexOf("`t")
+    if ($tab -lt 0) { continue }
+    $path = $l.Substring($tab + 1).Replace('\', '/')
+    if (-not $path.StartsWith($receiptsDirNorm, [System.StringComparison]::Ordinal)) { continue }
+    $name = $path.Substring($receiptsDirNorm.Length)
+    if ($name.Contains('/')) { $path; continue }
+    if (@($lawfulReceiptNames | Where-Object { $name -cmatch $_ }).Count -eq 0) { $path }
+})
+$preconditions['receipts_dir_contents_lawful'] = @($unlawfulReceiptPaths | Sort-Object -Unique).Count -eq 0
 
 # Who is gating. Case-sensitive, because the receipt schema's enum is.
 $galRole = $env:GAL_ROLE
@@ -263,9 +291,37 @@ if ([string]::IsNullOrEmpty($galUnit)) {
 # that run's seat as its author. Any other commit on the branch must be the
 # supervisor's, or a copy of a run's commit made by cherry-pick -x when the branch
 # was re-cut.
+# A JSON text with one key stated twice silently keeps only the last value in
+# ConvertFrom-Json, so a blocking finding written first can vanish (harness
+# F11). Refuse the text instead; the writer is the supervisor, so this is a
+# mistake to surface, not an attack to absorb.
+function Assert-UniqueJsonKeys {
+    param([string] $Text, [string] $What)
+    # Unreadable text is not this check's finding: the JSON parse below it
+    # answers 'not JSON' in the caller's own words.
+    try { $doc = [System.Text.Json.JsonDocument]::Parse($Text) } catch { return }
+    try {
+        $stack = [System.Collections.Generic.Stack[System.Text.Json.JsonElement]]::new()
+        $stack.Push($doc.RootElement)
+        while ($stack.Count -gt 0) {
+            $el = $stack.Pop()
+            if ($el.ValueKind -eq [System.Text.Json.JsonValueKind]::Object) {
+                $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                foreach ($prop in $el.EnumerateObject()) {
+                    if (-not $names.Add($prop.Name)) { throw "$What holds the key '$($prop.Name)' twice" }
+                    $stack.Push($prop.Value)
+                }
+            } elseif ($el.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) {
+                foreach ($item in $el.EnumerateArray()) { $stack.Push($item) }
+            }
+        }
+    } finally { $doc.Dispose() }
+}
+
 function Read-AgentRun {
     param([string] $Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { throw 'GAL_AGENT_RUNS is not set' }
+    try { Assert-UniqueJsonKeys $Text 'GAL_AGENT_RUNS' } catch { throw $_.Exception.Message }
     try { $parsed = ConvertFrom-Json -InputObject $Text -NoEnumerate } catch { throw 'GAL_AGENT_RUNS is not JSON' }
     if ($parsed -isnot [array]) { throw 'GAL_AGENT_RUNS is not a JSON array' }
     if ($parsed.Count -eq 0) { throw 'GAL_AGENT_RUNS holds no run' }
@@ -313,6 +369,41 @@ function Read-CommitRange {
 $vendorOf = @{ codex = 'openai'; antigravity = 'google' }
 
 # Returns the vendors that wrote part of the packet, sorted.
+# What one commit touched, from its first parent.
+function Get-TouchedPaths {
+    param([string] $Sha)
+    $touched = (@(& git show -m --no-renames --format= --name-only -z $Sha) -join "`n").Split([char]0) | Where-Object { $_ }
+    if ($LASTEXITCODE -ne 0) { throw "git cannot read commit $Sha" }
+    return ,@($touched | ForEach-Object { $_.Replace('\', '/') })
+}
+
+# An agent may write anywhere except: under the receipts directory, where only
+# its own agent receipt may go (harness F3, N1); and the sealed paths (N2, F2).
+function Assert-AgentPaths {
+    param([string] $Sha)
+    $ownReceipt = if ($env:GAL_PACKET) { "$receiptsDirNorm$($env:GAL_PACKET).agent.json" } else { $null }
+    foreach ($path in (Get-TouchedPaths $Sha)) {
+        if ($path.StartsWith($receiptsDirNorm, [System.StringComparison]::Ordinal)) {
+            if ($path -cne $ownReceipt) { throw "commit $Sha writes $path under the receipts directory, which is not its own agent receipt" }
+            continue
+        }
+        foreach ($sealed in $AgentSealedPaths) {
+            if (-not $sealed) { continue }
+            $hit = if ($sealed.EndsWith('/')) { $path.StartsWith($sealed, [System.StringComparison]::Ordinal) } else { $path -ceq $sealed }
+            if ($hit) { throw "commit $Sha touches sealed path ${path}; no agent commit may" }
+        }
+    }
+}
+
+# The patch a commit carries, for content comparison (harness F8). Null when
+# the commit changes nothing.
+function Get-PatchId {
+    param([string] $Sha)
+    $line = @(& git diff-tree --patch --no-renames $Sha | & git patch-id --stable) | Select-Object -First 1
+    if ($LASTEXITCODE -ne 0 -or -not $line) { return $null }
+    return ([string]$line).Split(' ')[0]
+}
+
 function Assert-AgentRunCover {
     param([object[]] $Runs, [string] $Main, [string] $Supervisor, [string] $Head)
     $owner = @{}
@@ -324,6 +415,7 @@ function Assert-AgentRunCover {
         foreach ($c in $commits) {
             if ($owner.ContainsKey($c.Sha)) { throw "commit $($c.Sha) belongs to runs $($owner[$c.Sha].run) and $($run.run)" }
             if ($c.Name -cne "GAL agent ($($run.seat))") { throw "commit $($c.Sha) is in run $($run.run) but does not carry the name of seat $($run.seat)" }
+            Assert-AgentPaths $c.Sha
             $owner[$c.Sha] = $run
         }
         $run['commits'] = [string[]]@($commits | ForEach-Object { $_.Sha })
@@ -342,7 +434,13 @@ function Assert-AgentRunCover {
             continue
         }
         $sources = @(foreach ($line in @(& git show -s '--format=%B' $c.Sha)) { if ($line -cmatch '^\(cherry picked from commit ([0-9a-f]{40})\)$') { $Matches[1] } })
-        if ($sources.Where({ $owner.ContainsKey($_) -and $c.Name -ceq "GAL agent ($($owner[$_].seat))" }).Count -gt 0) { continue }
+        # A copy is trusted only when it carries the owned commit's exact patch
+        # (harness F8), under the seat's name, and writes only what an agent may.
+        $copyOf = @($sources | Where-Object {
+            $owner.ContainsKey($_) -and $c.Name -ceq "GAL agent ($($owner[$_].seat))" -and
+            ($null -ne (Get-PatchId $_)) -and ((Get-PatchId $c.Sha) -ceq (Get-PatchId $_))
+        })
+        if ($copyOf.Count -gt 0) { Assert-AgentPaths $c.Sha; continue }
         throw "commit $($c.Sha) belongs to no run and is not the supervisor's"
     }
     return [string[]]@($writers)
@@ -362,6 +460,7 @@ function Test-SupervisorPath {
 function Read-Review {
     param([string] $Text, [string] $Packet)
     if ([string]::IsNullOrWhiteSpace($Text)) { throw 'no review was given in GAL_REVIEWS' }
+    try { Assert-UniqueJsonKeys $Text 'GAL_REVIEWS' } catch { throw $_.Exception.Message }
     try { $parsed = ConvertFrom-Json -InputObject $Text -NoEnumerate } catch { throw 'GAL_REVIEWS is not JSON' }
     if ($parsed -isnot [array]) { throw 'GAL_REVIEWS is not a JSON array' }
     if ($parsed.Count -eq 0) { throw 'no review was given in GAL_REVIEWS' }
@@ -512,7 +611,7 @@ if ($StepsFile) {
         $steps = @(foreach ($e in $registry.Steps) {
             $k = if ($e.ContainsKey('kind')) { [string]$e.kind } else { 'native' }
             if ($k -cnotin @('native', 'cmdlet')) { throw "step '$($e.name)' has kind '$k'; expected native or cmdlet" }
-            @{ name = [string]$e.name; blocking = [bool]$e.blocking; kind = $k; cmd = [scriptblock]::Create([string]$e.run) }
+            @{ name = [string]$e.name; blocking = [bool]$e.blocking; kind = $k; cmd = [scriptblock]::Create([string]$e.run); src = [string]$e.run }
         })
         if ($steps.Count -eq 0) { throw 'the steps file declares no steps' }
     } catch {
@@ -529,18 +628,30 @@ if ($allPreconditionsHeld) {
         $exit = $null
         $passed = $false
         $note = $null
-        # A code left by an earlier command must never be read as this step's.
-        $global:LASTEXITCODE = $null
-        try {
-            & $s.cmd *>&1 | Out-Null
-            if ($kind -eq 'cmdlet') {
-                $passed = $true
-            } else {
-                $exit = $global:LASTEXITCODE
-                if ($null -eq $exit) { $note = 'no native command ran' } else { $passed = ($exit -eq 0) }
-            }
-        } catch {
-            $note = "terminating error: $($_.Exception.Message)"
+        # Each step runs in a child process (harness F6): an `exit` inside a
+        # step then ends the step, never this gate, and with the native error
+        # preference a failing command fails the step even when a later command
+        # in the same step exits 0. 96 carries a terminating error out, 97 says
+        # no native command ran; both are this wrapper's own, not the step's.
+        $src = if ($s.ContainsKey('src') -and $s.src) { [string]$s.src } else { [string]$s.cmd }
+        $pref = if ($kind -eq 'cmdlet') { '$false' } else { '$true' }
+        $tail = if ($kind -eq 'cmdlet') { 'exit 0' } else { 'if ($null -eq $global:LASTEXITCODE) { exit 97 }; exit $global:LASTEXITCODE' }
+        $wrapper = @(
+            "`$ErrorActionPreference = 'Stop'; `$PSNativeCommandUseErrorActionPreference = $pref; `$global:LASTEXITCODE = `$null"
+            "try { & { $src } *>&1 | Out-Null } catch { [Console]::Error.WriteLine('GATE-STEP-TERMINATING: ' + `$_.Exception.Message); if (`$null -ne `$global:LASTEXITCODE -and `$global:LASTEXITCODE -ne 0) { exit `$global:LASTEXITCODE }; exit 96 }"
+            $tail
+        ) -join '; '
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($wrapper))
+        $said = @(& pwsh -NoProfile -NonInteractive -EncodedCommand $encoded 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        if ($code -eq 96) {
+            $m = @($said | Where-Object { "$_".StartsWith('GATE-STEP-TERMINATING: ', [System.StringComparison]::Ordinal) }) | Select-Object -First 1
+            $note = 'terminating error: ' + $(if ($m) { ([string]$m).Substring(23) } else { 'the step ended it' })
+        } elseif ($code -eq 97) {
+            if ($kind -ne 'cmdlet') { $note = 'no native command ran' } else { $passed = $true }
+        } else {
+            $exit = $code
+            $passed = ($code -eq 0)
         }
         $sw.Stop()
         $result = [ordered]@{
@@ -648,7 +759,12 @@ if ($null -ne $toolchain) { $receipt['toolchain'] = $toolchain }
 
 New-Item -ItemType Directory -Force -Path $receiptsDirNorm | Out-Null
 $receiptPath = Join-Path $receiptsDirNorm "$receiptId.json"
-($receipt | ConvertTo-Json -Depth 8) | Set-Content -Path $receiptPath -Encoding utf8 -NoNewline
+$receiptText = ($receipt | ConvertTo-Json -Depth 8)
+$receiptText | Set-Content -Path $receiptPath -Encoding utf8 -NoNewline
+# The hash of the exact bytes written, printed so the caller can refuse a
+# receipt rewritten after this gate exits (harness F5). The exit code is
+# primary: a receipt that disagrees with it is a failed gate.
+$receiptSha = Get-Sha256Hex -Text $receiptText
 
 # ---------------------------------------------------------------------------
 # 7. Report. One line a supervisor can grep.
@@ -656,6 +772,7 @@ $receiptPath = Join-Path $receiptsDirNorm "$receiptId.json"
 $verdict = if ($allPassed) { 'PASS' } else { 'FAIL' }
 Write-Host ("RESULT {0}  receipt={1}  head={2}  binds_commit={3}  blocking_failed={4}  stable={5}  preconditions_ok={6}" -f `
     $verdict, $receiptId, $headAtStart.Substring(0,12), $(if ($bindsCommit) { 'true' } else { 'null' }), $gatingFailed, $stableDuringRun, $allPreconditionsHeld)
+Write-Host ("RECEIPT sha256={0} file={1}.json" -f $receiptSha, $receiptId)
 if ($agentRunsProblem) { Write-Host "  agent runs refused: $agentRunsProblem" }
 foreach ($r in $stepResults) {
     $tag = if ($r.blocking) { 'BLOCK' } else { 'ADVIS' }

@@ -2,59 +2,375 @@
   "schema": "gal-kit-manifest-v1",
   "description": "The kit's one path table. Every tracked kit file is classified here exactly once: copied to a target path, or not copied with the reason. Entries with a null kit path are files setup generates in the target. Target paths use the swap-point tokens of SWAP-POINTS.md. The setup skill's copy table restates this file and the kit's tests fail if the two disagree.",
   "entries": [
-    { "kit": "protocol/pm-tick.md", "target": "{{SP:1:LOOP_HOME}}/pm-tick.md", "branch": "main", "kind": "instruction" },
-    { "kit": "protocol/packet-TEMPLATE.md", "target": "{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md", "branch": "main", "kind": "instruction" },
-    { "kit": "prompts/agent-dispatch.md", "target": "{{SP:1:LOOP_HOME}}/agent-dispatch.md", "branch": "main", "kind": "instruction" },
-    { "kit": "prompts/agent-rules.md", "target": "AGENTS.md", "branch": "main", "kind": "rules", "note": "The one rules file every agent reads. Kept as it is when the target already has one." },
-    { "kit": null, "target": "CLAUDE.md", "branch": "main", "kind": "rules-import", "note": "One line, @AGENTS.md, so Claude reads the same rules. setup-loop stops when the target has a CLAUDE.md of its own." },
-    { "kit": "protocol/agent-profiles.json", "target": "{{SP:1:LOOP_HOME}}/agent-profiles.json", "branch": "main", "kind": "instruction" },
-    { "kit": "protocol/agent-profiles.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/agent-profiles.schema.json", "branch": "main", "kind": "schema" },
-    { "kit": "protocol/seats.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/seats.schema.json", "branch": "main", "kind": "schema" },
-    { "kit": "protocol/loop-state.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/loop-state.schema.json", "branch": "main", "kind": "schema" },
-    { "kit": "protocol/gate-receipt.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/gate-receipt.schema.json", "branch": "main", "kind": "schema" },
-    { "kit": "protocol/review.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/review.schema.json", "branch": "main", "kind": "schema" },
-    { "kit": "protocol/plan.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/plan.schema.json", "branch": "main", "kind": "schema" },
-    { "kit": "protocol/status-snapshot.schema.json", "target": "{{SP:1:LOOP_HOME}}/schema/status-snapshot.schema.json", "branch": "main", "kind": "schema" },
-    { "kit": "scripts/gate.template.ps1", "target": "scripts/gate.ps1", "branch": "main", "kind": "script" },
-    { "kit": "scripts/setup-loop.template.ps1", "target": "scripts/setup-loop.ps1", "branch": "main", "kind": "script" },
-    { "kit": "scripts/status-snapshot.template.ps1", "target": "scripts/status-snapshot.ps1", "branch": "main", "kind": "script" },
-    { "kit": "scripts/status-validate.template.ps1", "target": "scripts/status-validate.ps1", "branch": "main", "kind": "script" },
-    { "kit": "scripts/prompt-pin.template.ps1", "target": "scripts/prompt-pin.ps1", "branch": "main", "kind": "script" },
-    { "kit": "scripts/seat-container.template.ps1", "target": "scripts/seat-container.ps1", "branch": "main", "kind": "script" },
-    { "kit": "scripts/seat-dispatch.template.ps1", "target": "scripts/seat-dispatch.ps1", "branch": "main", "kind": "script" },
-    { "kit": "scripts/seats.template.ps1", "target": "scripts/seats.ps1", "branch": "main", "kind": "script" },
-    { "kit": "container/Dockerfile", "target": "{{SP:1:LOOP_HOME}}/container/Dockerfile", "branch": "main", "kind": "container" },
-    { "kit": "container/git-guard.sh", "target": "{{SP:1:LOOP_HOME}}/container/git-guard.sh", "branch": "main", "kind": "container" },
-    { "kit": "container/proxy.js", "target": "{{SP:1:LOOP_HOME}}/container/proxy.js", "branch": "main", "kind": "container" },
-    { "kit": "container/egress.json", "target": "{{SP:1:LOOP_HOME}}/container/egress.json", "branch": "main", "kind": "container" },
-    { "kit": "status/build-status.template.html", "target": "{{SP:1:LOOP_HOME}}/status/build-status.html", "branch": "main", "kind": "page" },
-    { "kit": "docs/DECISIONS.md", "target": "{{SP:8:LEDGER_PATH}}", "branch": "main", "kind": "ledger", "note": "The kit's full ledger, with a heading for the project's own entries appended." },
-    { "kit": null, "target": "{{SP:8:DEC_QUEUE_PATH}}", "branch": "main", "kind": "queue", "note": "Created empty with the kit's header." },
-    { "kit": null, "target": "{{SP:1:LOOP_HOME}}/plan.json", "branch": "main", "kind": "plan" },
-    { "kit": null, "target": "{{SP:1:LOOP_HOME}}/seats.json", "branch": "main", "kind": "seats", "note": "The seat pool. The setup skill writes it from swap point 5; protocol/seats.schema.json holds an example." },
-    { "kit": null, "target": "{{SP:1:LOOP_HOME}}/loop-state.json", "branch": "cursor", "kind": "cursor", "note": "Lives only on the cursor branch." },
-    { "kit": null, "target": "{{SP:3:RECEIPTS_DIR}}", "branch": "main", "kind": "receipts", "note": "Holds gate receipts, reviews and agent receipts; the binding rule's only exclusion." },
-    { "kit": null, "target": "{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md", "branch": "main", "kind": "pinned-prompt", "note": "The resolved tick prompt body ending in its PROMPT PIN line, written by setup-loop through prompt-pin and installed as the supervisor's prompt (GAL-D45)." },
-    { "kit": null, "target": "{{SP:1:LOOP_HOME}}/prompt-pins.json", "branch": "main", "kind": "prompt-pins", "note": "The SHA-256 of each pinned prompt, which every tick verifies before the mutex (GAL-D45)." },
-    { "kit": "prompts/*.prompt.md", "target": null, "branch": null, "kind": "prompt", "note": "Not copied into the repo; each becomes a scheduled-task prompt." },
-    { "kit": "skill/governed-agent-loop-setup/SKILL.md", "target": null, "branch": null, "kind": "skill", "note": "Installed as the setup skill; not copied into the target." },
-    { "kit": "README.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator; not copied." },
-    { "kit": "TRACEABILITY.md", "target": null, "branch": null, "kind": "doc", "note": "Maps every ledger id to the artifact that makes it operative; kit-check rule 12 keeps it total. Not copied." },
-    { "kit": "GOVERNANCE.md", "target": null, "branch": null, "kind": "doc", "note": "The kit repository's own governance profile; a target writes its own. Not copied." },
-    { "kit": "SWAP-POINTS.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator during setup; not copied." },
-    { "kit": "docs/QUICKSTART.md", "target": null, "branch": null, "kind": "doc", "note": "The operator quickstart; not copied." },
-    { "kit": "docs/METHOD.md", "target": null, "branch": null, "kind": "doc", "note": "Read by the operator; not copied." },
-    { "kit": "docs/FAILURE-LOG.md", "target": null, "branch": null, "kind": "doc", "note": "The reference record the ledger cites; not copied." },
-    { "kit": "docs/specs/SEAT-ROTATION.md", "target": null, "branch": null, "kind": "doc", "note": "The frozen normative spec for seat rotation (plan SEATROT); not copied." },
-    { "kit": "LICENSE", "target": null, "branch": null, "kind": "doc", "note": "The kit's licence; not copied." },
-    { "kit": "kit-manifest.json", "target": null, "branch": null, "kind": "kit-only", "note": "This file." },
-    { "kit": "protocol/kit-manifest.schema.json", "target": null, "branch": null, "kind": "kit-only", "note": "The schema for this file." },
-    { "kit": "scripts/kit-check.ps1", "target": null, "branch": null, "kind": "kit-only", "note": "The kit's own structural gate." },
-    { "kit": "scripts/test.ps1", "target": null, "branch": null, "kind": "kit-only", "note": "The kit's contract-test runner." },
-    { "kit": "scripts/seat-live-check.ps1", "target": null, "branch": null, "kind": "kit-only", "note": "Proves the seat container on a real Docker engine; run by hand, because test.ps1 must run without one." },
-    { "kit": "tests/*", "target": null, "branch": null, "kind": "kit-only", "note": "The kit's contract tests." },
-    { "kit": ".github/workflows/kit-check.yml", "target": null, "branch": null, "kind": "kit-only", "note": "The kit repository's CI." },
-    { "kit": ".gitignore", "target": null, "branch": null, "kind": "kit-only", "note": "The kit repository's ignore rules; the target's lines are declared in gitignore below." }
+    {
+      "kit": "protocol/pm-tick.md",
+      "target": "{{SP:1:LOOP_HOME}}/pm-tick.md",
+      "branch": "main",
+      "kind": "instruction"
+    },
+    {
+      "kit": "protocol/packet-TEMPLATE.md",
+      "target": "{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md",
+      "branch": "main",
+      "kind": "instruction"
+    },
+    {
+      "kit": "prompts/agent-dispatch.md",
+      "target": "{{SP:1:LOOP_HOME}}/agent-dispatch.md",
+      "branch": "main",
+      "kind": "instruction"
+    },
+    {
+      "kit": "prompts/agent-rules.md",
+      "target": "AGENTS.md",
+      "branch": "main",
+      "kind": "rules",
+      "note": "The one rules file every agent reads. Kept as it is when the target already has one."
+    },
+    {
+      "kit": null,
+      "target": "CLAUDE.md",
+      "branch": "main",
+      "kind": "rules-import",
+      "note": "One line, @AGENTS.md, so Claude reads the same rules. setup-loop stops when the target has a CLAUDE.md of its own."
+    },
+    {
+      "kit": "protocol/agent-profiles.json",
+      "target": "{{SP:1:LOOP_HOME}}/agent-profiles.json",
+      "branch": "main",
+      "kind": "instruction"
+    },
+    {
+      "kit": "protocol/agent-profiles.schema.json",
+      "target": "{{SP:1:LOOP_HOME}}/schema/agent-profiles.schema.json",
+      "branch": "main",
+      "kind": "schema"
+    },
+    {
+      "kit": "protocol/seats.schema.json",
+      "target": "{{SP:1:LOOP_HOME}}/schema/seats.schema.json",
+      "branch": "main",
+      "kind": "schema"
+    },
+    {
+      "kit": "protocol/loop-state.schema.json",
+      "target": "{{SP:1:LOOP_HOME}}/schema/loop-state.schema.json",
+      "branch": "main",
+      "kind": "schema"
+    },
+    {
+      "kit": "protocol/gate-receipt.schema.json",
+      "target": "{{SP:1:LOOP_HOME}}/schema/gate-receipt.schema.json",
+      "branch": "main",
+      "kind": "schema"
+    },
+    {
+      "kit": "protocol/review.schema.json",
+      "target": "{{SP:1:LOOP_HOME}}/schema/review.schema.json",
+      "branch": "main",
+      "kind": "schema"
+    },
+    {
+      "kit": "protocol/plan.schema.json",
+      "target": "{{SP:1:LOOP_HOME}}/schema/plan.schema.json",
+      "branch": "main",
+      "kind": "schema"
+    },
+    {
+      "kit": "protocol/status-snapshot.schema.json",
+      "target": "{{SP:1:LOOP_HOME}}/schema/status-snapshot.schema.json",
+      "branch": "main",
+      "kind": "schema"
+    },
+    {
+      "kit": "scripts/gate.template.ps1",
+      "target": "scripts/gate.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/setup-loop.template.ps1",
+      "target": "scripts/setup-loop.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/status-snapshot.template.ps1",
+      "target": "scripts/status-snapshot.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/status-validate.template.ps1",
+      "target": "scripts/status-validate.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/prompt-pin.template.ps1",
+      "target": "scripts/prompt-pin.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/seat-container.template.ps1",
+      "target": "scripts/seat-container.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/seat-dispatch.template.ps1",
+      "target": "scripts/seat-dispatch.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/seats.template.ps1",
+      "target": "scripts/seats.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "scripts/tick-lock.template.ps1",
+      "target": "scripts/tick-lock.ps1",
+      "branch": "main",
+      "kind": "script"
+    },
+    {
+      "kit": "container/Dockerfile",
+      "target": "{{SP:1:LOOP_HOME}}/container/Dockerfile",
+      "branch": "main",
+      "kind": "container"
+    },
+    {
+      "kit": "container/git-guard.sh",
+      "target": "{{SP:1:LOOP_HOME}}/container/git-guard.sh",
+      "branch": "main",
+      "kind": "container"
+    },
+    {
+      "kit": "container/proxy.js",
+      "target": "{{SP:1:LOOP_HOME}}/container/proxy.js",
+      "branch": "main",
+      "kind": "container"
+    },
+    {
+      "kit": "container/egress.json",
+      "target": "{{SP:1:LOOP_HOME}}/container/egress.json",
+      "branch": "main",
+      "kind": "container"
+    },
+    {
+      "kit": "status/build-status.template.html",
+      "target": "{{SP:1:LOOP_HOME}}/status/build-status.html",
+      "branch": "main",
+      "kind": "page"
+    },
+    {
+      "kit": "docs/DECISIONS.md",
+      "target": "{{SP:8:LEDGER_PATH}}",
+      "branch": "main",
+      "kind": "ledger",
+      "note": "The kit's full ledger, with a heading for the project's own entries appended."
+    },
+    {
+      "kit": null,
+      "target": "{{SP:8:DEC_QUEUE_PATH}}",
+      "branch": "main",
+      "kind": "queue",
+      "note": "Created empty with the kit's header."
+    },
+    {
+      "kit": null,
+      "target": "{{SP:1:LOOP_HOME}}/plan.json",
+      "branch": "main",
+      "kind": "plan"
+    },
+    {
+      "kit": null,
+      "target": "{{SP:1:LOOP_HOME}}/seats.json",
+      "branch": "main",
+      "kind": "seats",
+      "note": "The seat pool. The setup skill writes it from swap point 5; protocol/seats.schema.json holds an example."
+    },
+    {
+      "kit": null,
+      "target": "{{SP:1:LOOP_HOME}}/loop-state.json",
+      "branch": "cursor",
+      "kind": "cursor",
+      "note": "Lives only on the cursor branch."
+    },
+    {
+      "kit": null,
+      "target": "{{SP:3:RECEIPTS_DIR}}",
+      "branch": "main",
+      "kind": "receipts",
+      "note": "Holds gate receipts, reviews and agent receipts; the binding rule's only exclusion."
+    },
+    {
+      "kit": null,
+      "target": "{{SP:1:LOOP_HOME}}/prompts/tick.prompt.md",
+      "branch": "main",
+      "kind": "pinned-prompt",
+      "note": "The resolved tick prompt body ending in its PROMPT PIN line, written by setup-loop through prompt-pin and installed as the supervisor's prompt (GAL-D45)."
+    },
+    {
+      "kit": null,
+      "target": "{{SP:1:LOOP_HOME}}/prompt-pins.json",
+      "branch": "main",
+      "kind": "prompt-pins",
+      "note": "The SHA-256 of each pinned prompt, which every tick verifies before the mutex (GAL-D45)."
+    },
+    {
+      "kit": "prompts/*.prompt.md",
+      "target": null,
+      "branch": null,
+      "kind": "prompt",
+      "note": "Not copied into the repo; each becomes a scheduled-task prompt."
+    },
+    {
+      "kit": "skill/governed-agent-loop-setup/SKILL.md",
+      "target": null,
+      "branch": null,
+      "kind": "skill",
+      "note": "Installed as the setup skill; not copied into the target."
+    },
+    {
+      "kit": "README.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "Read by the operator; not copied."
+    },
+    {
+      "kit": "TRACEABILITY.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "Maps every ledger id to the artifact that makes it operative; kit-check rule 12 keeps it total. Not copied."
+    },
+    {
+      "kit": "GOVERNANCE.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "The kit repository's own governance profile; a target writes its own. Not copied."
+    },
+    {
+      "kit": "SWAP-POINTS.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "Read by the operator during setup; not copied."
+    },
+    {
+      "kit": "docs/QUICKSTART.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "The operator quickstart; not copied."
+    },
+    {
+      "kit": "docs/METHOD.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "Read by the operator; not copied."
+    },
+    {
+      "kit": "docs/FAILURE-LOG.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "The reference record the ledger cites; not copied."
+    },
+    {
+      "kit": "docs/specs/SEAT-ROTATION.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "The frozen normative spec for seat rotation (plan SEATROT); not copied."
+    },
+    {
+      "kit": "docs/specs/HARNESS-CASES.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "The harness case catalog (plan GALHARN, H01); kit-check rule 13 wires it to tests/; not copied."
+    },
+    {
+      "kit": "docs/specs/HARNESS-H01-RED.md",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "Stored red-run evidence for the H01 fixes; not copied."
+    },
+    {
+      "kit": "LICENSE",
+      "target": null,
+      "branch": null,
+      "kind": "doc",
+      "note": "The kit's licence; not copied."
+    },
+    {
+      "kit": "kit-manifest.json",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "This file."
+    },
+    {
+      "kit": "protocol/kit-manifest.schema.json",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "The schema for this file."
+    },
+    {
+      "kit": "scripts/kit-check.ps1",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "The kit's own structural gate."
+    },
+    {
+      "kit": "scripts/test.ps1",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "The kit's contract-test runner."
+    },
+    {
+      "kit": "scripts/seat-live-check.ps1",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "Proves the seat container on a real Docker engine; run by hand, because test.ps1 must run without one."
+    },
+    {
+      "kit": "tests/*",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "The kit's contract tests."
+    },
+    {
+      "kit": ".github/workflows/kit-check.yml",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "The kit repository's CI."
+    },
+    {
+      "kit": ".gitignore",
+      "target": null,
+      "branch": null,
+      "kind": "kit-only",
+      "note": "The kit repository's ignore rules; the target's lines are declared in gitignore below."
+    }
   ],
-  "gitignore": [".pm-status/", ".worktrees/"]
+  "gitignore": [
+    ".pm-status/",
+    ".worktrees/"
+  ]
 }

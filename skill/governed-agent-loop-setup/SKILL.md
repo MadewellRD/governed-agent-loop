@@ -168,6 +168,7 @@ with the swap-point tokens you resolved in step 1:
 | `scripts/seat-container.template.ps1` | `scripts/seat-container.ps1`, SWAP 1 and SWAP 3 defaults set to the step 1 values |
 | `scripts/seat-dispatch.template.ps1` | `scripts/seat-dispatch.ps1`, SWAP 1 and SWAP 2 defaults set to the step 1 values |
 | `scripts/seats.template.ps1` | `scripts/seats.ps1`, SWAP 1, SWAP 3 and SWAP 8 defaults set to the step 1 values |
+| `scripts/tick-lock.template.ps1` | `scripts/tick-lock.ps1` |
 | `container/Dockerfile` | `{{SP:1:LOOP_HOME}}/container/Dockerfile` |
 | `container/git-guard.sh` | `{{SP:1:LOOP_HOME}}/container/git-guard.sh` |
 | `container/proxy.js` | `{{SP:1:LOOP_HOME}}/container/proxy.js` |

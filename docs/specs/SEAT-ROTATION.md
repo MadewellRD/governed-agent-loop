@@ -1,6 +1,6 @@
 # GAL seat rotation: normative spec
 
-Status: frozen by the operator at SG0 on 2026-12-23. Normative; it changes only by dated amendment. Amendment A1, approved 2026-12-24, is section 10; where it differs from sections 1 to 8, A1 wins. Amendment A2, approved 2026-12-24, is section 11; it removes Claude Code from the coding pool, and where it differs from sections 1 to 10, A2 wins.
+Status: frozen by the operator at SG0 on 2026-12-23. Normative; it changes only by dated amendment. Amendment A1, approved 2026-12-24, is section 10; where it differs from sections 1 to 8, A1 wins. Amendment A2, approved 2026-12-24, is section 11; it removes Claude Code from the coding pool, and where it differs from sections 1 to 10, A2 wins. Amendment A3, approved 2026-12-26 with the GALHARN harness-spec freeze, is section 12; it redefines the quota evidence, and where it differs from any earlier section, A3 wins.
 
 GAL gets one vendor-neutral pool of coding seats. Codex and Claude Code seats follow the same rules: when a seat runs out, the PM moves the same packet to the next seat, keeps the partial work, and brings the first seat back after its reset. Plan id SEATROT, version 1.0, written against kit `main` at `71c5a95`.
 
@@ -493,3 +493,16 @@ On 2026-12-24 the operator recorded that their account representative confirmed 
 - **Reviews depend on Claude.** If Claude stops being PM, reviewing needs a new owner. Codex and Gemini could review each other, but this amendment does not build that.
 - **One easy task, one run each.** The scoreboard should settle these settings with real packets. `gemini-4-neon-xhigh` is offered on the seat but has not been run.
 - **Token refresh is unproven** on both vendors. SEAT-012 still has to show it.
+
+## 12. Amendment A3: quota evidence that survives a misprinted window
+
+Approved by the operator on 2026-12-26, as part of freezing revision 3 of the GALHARN harness spec, which names this classifier gap as weak point F4: a seat that was truly used up could be disabled as `billing`, or retried as `transient`, because the vendor's reading did not show a window at exactly 100 percent with a future reset.
+
+The evidence table in section 6 and SEAT-102 in section 10 change as follows. Everything else, GAL-D48 included, stands: message text alone never classifies a refusal.
+
+- **Codex `usage_limit_exceeded`.** The refusal is `quota` when any window in the reading shows `used_percent` of 95 or more, whatever its `resets_at` says. When the reading carries no windows at all, the seat's last stored usage in the cursor is consulted the same way. Only when neither holds such a window is the refusal `billing`.
+- **Gemini `RESOURCE_EXHAUSTED`.** Always `quota`. The vendor itself says the quota is exhausted; a reading whose buckets look open does not outrank it.
+- **Cooldown.** A quota cools the seat until the latest future `resets_at` among the near-full windows in the evidence. With no sane future reset, the cooldown is five hours (the smallest real window). No cooldown may reach past eight days from the clock, so a misprinted reset cannot park a seat for years. The SEAT-016 spend cooldown is capped the same way.
+- SEAT-102's accept clause becomes: the recorded open-window fixture classifies as `quota` and cools for the fallback window; a 429 without `RESOURCE_EXHAUSTED` is still `transient`.
+
+Tests CLS-010 to CLS-016 in `tests/Kit.Seats.Tests.ps1` carry these cases.

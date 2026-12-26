@@ -206,6 +206,34 @@ if (-not $text.ContainsKey('TRACEABILITY.md')) {
 }
 if (-not $hit) { Pass "traceability: all $($ids.Count) ledger ids mapped" }
 
+# 13. Harness case wiring (HARN-002): every case the catalog marks tested is
+# cited by id in a file under tests/, and every harness case id a test cites
+# names a catalog row, so a case cannot silently lose its test.
+$hit = $false
+$catalogPath = 'docs/specs/HARNESS-CASES.md'
+$casePattern = '\b(?:LCK|GTE|CLS|DSP|RTN|CKP|CUR|MRG|GKP|WDG|STA|PIN|NMC|SCH|CNT)-[0-9]{3}\b'
+if (-not $text.ContainsKey($catalogPath)) { $hit = $true; Fail "$catalogPath is not tracked" }
+else {
+  $cases = @{}
+  foreach ($line in ($text[$catalogPath] -split "`n")) {
+    if ($line -notmatch '^\| *((?:LCK|GTE|CLS|DSP|RTN|CKP|CUR|MRG|GKP|WDG|STA|PIN|NMC|SCH|CNT)-[0-9]{3}) *\| *L[0-9] *\| *(tested|planned) *\|') { continue }
+    if ($cases.ContainsKey($Matches[1])) { $hit = $true; Fail "$catalogPath lists $($Matches[1]) twice"; continue }
+    $cases[$Matches[1]] = $Matches[2]
+  }
+  if ($cases.Count -ne 314) { $hit = $true; Fail "$catalogPath holds $($cases.Count) case rows; the frozen GALHARN spec says 314" }
+  $cited = @{}
+  foreach ($f in ($files | Where-Object { $_ -like 'tests/*' })) {
+    foreach ($mt in [regex]::Matches($text[$f], $casePattern)) { $cited[$mt.Value] = $f }
+  }
+  foreach ($id in ($cases.Keys | Sort-Object)) {
+    if ($cases[$id] -ceq 'tested' -and -not $cited.ContainsKey($id)) { $hit = $true; Fail "$catalogPath marks $id tested, but no file under tests/ cites it" }
+  }
+  foreach ($id in ($cited.Keys | Sort-Object)) {
+    if (-not $cases.ContainsKey($id)) { $hit = $true; Fail "$($cited[$id]) cites $id, which $catalogPath does not list" }
+  }
+}
+if (-not $hit) { Pass 'harness cases: tested ids carried by tests/, cited ids in the catalog' }
+
 Write-Host ''
 if ($findings.Count -eq 0) { Write-Host 'kit-check: PASS'; exit 0 }
 Write-Host "kit-check: $($findings.Count) finding(s)"

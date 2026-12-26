@@ -155,22 +155,29 @@ to the stored body that keeps the pin line is caught by the install read-back
 1a. Acquire the mutex before reading anything else but the prompt pin of step 0:
 
 ```
-git update-ref --create-reflog -m "pm tick lock" refs/pm/tick-lock <HEAD-of-{{SP:1:MAIN}}> ""
+pwsh -NoProfile -Command "& ./scripts/tick-lock.ps1 -Acquire -JobId <tick-id>"
 ```
 
-The trailing empty old-value is a compare-and-swap against non-existence. Exactly
-one concurrent caller wins. If the command fails, another tick holds the lock:
-**exit quietly with one line. That is a successful tick.**
+Exit 0 prints the lock as JSON; its `value` is the commit you wrote, which 9b
+needs. Exit 11 means another tick holds the lock: **exit quietly with one line.
+That is a successful tick.** Every acquisition writes a fresh commit object,
+never a value that already exists, so two writers can never both succeed by
+writing the same value. Do not touch `refs/pm/tick-lock` with bare
+`git update-ref`: when `{{SP:1:MAIN}}` has not moved, two bare steals can both
+"succeed" by swapping in the value already there, and a crashed owner's delete
+can remove the new owner's lock.
 
-1b. If the ref already exists, read its reflog timestamp. Only if it is older than
-`{{LOCK_STALE_MINUTES}}` may you steal it, and only by explicit compare-and-swap
-against the value you observed:
+1b. If the lock is held, read it with `tick-lock.ps1 -Read`. Only if it reports
+`stale: true` (older than `{{LOCK_STALE_MINUTES}}`, taken from the lock commit's
+own committer time, which survives a dropped reflog) may you steal it:
 
 ```
-git update-ref refs/pm/tick-lock <new> <observed-old>
+pwsh -NoProfile -Command "& ./scripts/tick-lock.ps1 -Steal -JobId <tick-id> -ObservedOld <value-you-read>"
 ```
 
-Record the steal in the cursor and in your report. Never steal silently.
+Exit 12 means the holder is not stale after all; exit 13 means the compare and
+swap lost to someone else. Either way the lock is not yours: exit quietly.
+Record a successful steal in the cursor and in your report. Never steal silently.
 
 1c. Read the host clock. Read `{{SP:1:LOOP_HOME}}/loop-state.json` from
 `{{SP:1:CURSOR_WORKTREE}}`. This is your baseline for every later re-read. Write
@@ -285,7 +292,11 @@ have used paid credits. Then:
 
 Before step 4, remove the packet's worktree, which is detached and holds nothing of
 the agent's, and create it again on the packet branch with
-`git worktree add <worktree> <branch>`, so steps 4 to 6 work on the delivered tip.
+`git -c core.hooksPath=.git/gal-no-hooks worktree add <worktree> <branch>`, so
+steps 4 to 6 work on the delivered tip. Every host git command in this protocol
+that touches a packet branch or its worktree carries that `-c` setting: a packet
+could commit a `core.hooksPath` pointing into its own tree, and the empty
+override keeps the host from ever running a hook an agent wrote.
 
 3e. If the status is not terminal, apply 3g first. If the job is not dead by boot
 and elapsed time is less than `{{SP:5:AGENT_TIMEOUT_MS}}` plus
@@ -435,9 +446,16 @@ in the seat image. A step that cannot run fails the gate (GAL-D20); a skip count
 only where a ratified decision made that step conditional and the receipt names
 both the condition and the skip.
 
-5d. Read the receipt. Confirm `all_passed`, `head_commit_at_gen` equals the tip,
-and `binds_commit` is true. If `binds_commit` is null, recompute the binding by
-hand per `{{SP:3:RECEIPTS_DIR}}/README.md` and state the result.
+5d. The gate's exit code is the verdict of record: only exit 0 is a pass, and a
+receipt that claims `all_passed` beside a nonzero exit is a failed gate, not a
+tie to break. Read the receipt. Confirm `all_passed`, `head_commit_at_gen`
+equals the tip, and `binds_commit` is true; a disagreement between receipt and
+exit code in either direction is a reject. Confirm the receipt's SHA-256
+matches the `RECEIPT sha256=<hex> file=<id>.json` line the gate printed (the
+container driver checks this too); a receipt that no longer hashes to that
+line was rewritten after the verdict and is a reject. If `binds_commit` is
+null, recompute the binding by hand per `{{SP:3:RECEIPTS_DIR}}/README.md` and
+state the result.
 
 5e. Any blocking step failed: the verdict becomes reject regardless of step 4.
 Record which steps. Advisory failures are reported, not blocking.
@@ -454,7 +472,8 @@ parked branch, and do not enter step 6.
 Only if the verdict is accept (or accept with non-blocking changes) and the gate
 is green on the exact tip.
 
-6a. In the agent worktree, commit the gate receipt preserved at 5f and the review
+6a. In the agent worktree, commit (with `-c core.hooksPath=.git/gal-no-hooks`,
+as at 3d) the gate receipt preserved at 5f and the review
 written at step 4 together, as one commit, with a path-scoped add of
 `{{SP:3:RECEIPTS_DIR}}/<receipt>.json`, `{{SP:3:RECEIPTS_DIR}}/<packet>.review.md`
 and `{{SP:3:RECEIPTS_DIR}}/<packet>.review.json` only. That commit touches the receipts
@@ -479,7 +498,7 @@ is. If the fetch is refused for that reason, something has violated the standing
 rules; park it, do not create a worktree on main to work around it.
 
 6d. **Publish (GAL-D18).** Create a throwaway worktree on `{{SP:1:MAIN}}`
-(`git worktree add .worktrees/main-pub {{SP:1:MAIN}}`) and call the substrate's
+(`git -c core.hooksPath=.git/gal-no-hooks worktree add .worktrees/main-pub {{SP:1:MAIN}}`) and call the substrate's
 governed publish with that worktree as the path, remote `origin`, branch
 `{{SP:1:MAIN}}`, the expected head as the full 40-character sha of the new tip,
 and the credential `{{SP:4:PUBLISH_CREDENTIAL}}` by reference. Remove the
@@ -581,7 +600,7 @@ seat waits for the operator: `wake_at` is null, and the report opens with that.
 attended session wrote it: use it as written. Otherwise write it from
 `{{SP:1:LOOP_HOME}}/packet-TEMPLATE.md` into `{{SP:1:LOOP_HOME}}/packets/<id>.md`.
 Create `.worktrees/agent-<id>` detached at `{{SP:1:MAIN}}` with
-`git worktree add --detach`. Commit the bookkeeping from step 7 there, plus the
+`git -c core.hooksPath=.git/gal-no-hooks worktree add --detach`. Commit the bookkeeping from step 7 there, plus the
 packet file when this step wrote it, as one commit authored as
 `{{PM_IDENTITY}}`. Then cut the branch at that commit with
 `git branch <branch> <sha>`. When there is nothing to commit, the branch starts at
@@ -690,14 +709,17 @@ the new owner's value, which is the guard working), `setup-pending` (step 2),
 or 1e found the hold still active), `parked` (something was parked in
 `{{SP:8:DEC_QUEUE_PATH}}`), `quiet` (none of these). The commit at 1c uses the
 subject `cursor: tick <tick-id> acquired`. This write happens **before** 9b because
-`git update-ref -d` deletes the ref's reflog with it, after which the cursor is
+the release deletes the ref and its reflog with it, after which the cursor is
 the only evidence in the tree that this tick ever held the lock.
 
-9b. Release the mutex by compare-and-swap delete against the value you wrote:
+9b. Release the mutex by compare-and-swap against the value you wrote:
 
 ```
-git update-ref -d refs/pm/tick-lock <value-you-wrote>
+pwsh -NoProfile -Command "& ./scripts/tick-lock.ps1 -Release -Value <value-you-wrote>"
 ```
+
+Exit 14 means the ref no longer holds your value: the lock was stolen and
+belongs to the new owner. Leave it alone; that refusal is the guard working.
 
 9c. Report, headlined in this order: new entries in `{{SP:8:DEC_QUEUE_PATH}}`,
 merges, publish outcome, dispatches, failures. Then state plainly what is on

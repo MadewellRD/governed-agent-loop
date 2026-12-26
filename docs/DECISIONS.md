@@ -1542,6 +1542,42 @@ Reasoning:   (a) has a model write a number, which GAL-D30 forbids. (b) hides
              receipt that names its runs. One that was delivered is listed as
              not counted; one that never was does not appear.
 
+### GAL-D56: The harness hardening set lands as one gated change
+
+Date:        2026-12-26
+Decider:     Operator, by freezing GALHARN revision 3, whose work item H01
+             orders these fixes (decision card, 2026-12-26).
+Origin:      The GALHARN harness spec's weak points F1 to F11, N1 and N2, each
+             reproduced or confirmed in code by two independent reviews.
+Question:    How do the thirteen verified weak points get fixed without the
+             fixes themselves escaping the kit's own discipline?
+Options:     (a) Patch each site quietly as ordinary maintenance.
+             (b) One work item, failing test first for every fix, red-run
+                 output stored, the case catalog wired into kit-check, and the
+                 classifier change recorded as a dated spec amendment.
+Disposition: (b). The mutex becomes scripts/tick-lock.ps1, whose every
+             acquisition is a fresh commit (F1). The gate seals the ledger and
+             the scripts from agent commits (N2, F2), binds the whole receipts
+             directory (N1, F3), compares cherry-pick patches (F8), refuses
+             duplicate JSON keys (F11), runs each step in a child process with
+             the native error preference on (F6), compares receipt-dir prefixes
+             ordinally (F10), and prints the sha256 of the receipt it wrote,
+             which the container driver and the protocol verify, with the exit
+             code as the verdict of record (F5). The classifier takes window
+             evidence at 95 percent or more, from the reading or the stored
+             usage, treats Gemini RESOURCE_EXHAUSTED as quota, and caps every
+             cooldown at eight days (F4, SEAT-ROTATION.md amendment A3). The
+             status plane drops gate receipts added by agent authors (F3). The
+             container driver screens returned bundles for paths no Windows
+             checkout can hold (F7), and host git around packets runs with
+             hooks disabled (F9). HARNESS-CASES.md lists all 314 case ids and
+             kit-check rule 13 keeps every tested id wired to tests/.
+Reasoning:   (a) would fix the code and lose the evidence. The harness exists
+             to make the kit's claims checkable, so its own fixes must arrive
+             with the red run that proves each weakness was real and the green
+             run that proves it is gone, and a catalog the kit itself refuses
+             to let rot.
+
 ---
 
 ## Adopting this ledger

@@ -51,14 +51,15 @@ file or this task's prompt, and you never work around the check.
 
 CONCURRENCY, FIRST AND NON-NEGOTIABLE (rule 6, the mutex; owner recorded per
 GAL-D16). Right after the prompt pin, and before anything else, acquire the
-mutex: an owned git ref refs/pm/tick-lock, taken by compare-and-swap against
-non-existence with `git update-ref --create-reflog -m "pm tick lock"
-refs/pm/tick-lock <commit> ""`. Exactly one caller wins. If you lose, exit
-quietly; that is a successful tick, not a failure. Release with `git update-ref
--d refs/pm/tick-lock <the value you wrote>`, again a compare-and-swap, so you
-can never delete another owner's lock. Steal a lock older than
-{{LOCK_STALE_MINUTES}} minutes only by explicit compare-and-swap against the
-value you observed, and record the steal. Immediately after acquisition, write
+mutex with `pwsh -NoProfile -Command "& ./scripts/tick-lock.ps1 -Acquire
+-JobId <tick-id>"`. Exit 0 prints the lock JSON, whose value you keep for the
+release; exit 11 means another tick holds it: exit quietly, a successful tick,
+not a failure. Never touch refs/pm/tick-lock with bare `git update-ref`; the
+script writes a fresh commit every time, so no two holders can share a value.
+Release with `tick-lock.ps1 -Release -Value <the value you wrote>`; exit 14
+means the lock was stolen and is not yours to delete. Steal only a lock that
+`tick-lock.ps1 -Read` reports stale (older than {{LOCK_STALE_MINUTES}} minutes),
+with `-Steal -ObservedOld <value-you-read>`, and record the steal. Immediately after acquisition, write
 the owner to the cursor: a lock_history entry with job_id, acquired_at,
 acquired_value, released_at null and stolen_from, committed before any other
 step (GAL-D16); fill released_at at release, before deleting the ref. Every
